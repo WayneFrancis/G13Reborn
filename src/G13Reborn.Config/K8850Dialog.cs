@@ -110,8 +110,7 @@ internal sealed class K8850Dialog : Form
         var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
             WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
         Controls.Add(root);
-        try { _store = K8850Profiles.Load(); }
-        catch (Exception ex) { MessageBox.Show("Cannot load profiles: " + ex.Message); throw; }
+        _store = K8850Profiles.Load();
         // Commands are grouped by purpose rather than consuming permanent screen space.
         var menu = new MenuStrip { Dock = DockStyle.Top, ShowItemToolTips = true };
         var profileMenu = new ToolStripMenuItem("&Profile");

@@ -1878,3 +1878,40 @@ K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Lighting(4,0,captur
 K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Lighting(1,6,capturedRgb), "Invalid RGB mode");
 K8850Reject<ArgumentException>(() => K8850Protocol.Lighting(1,0,new byte[47]), "Invalid RGB payload length");
 Console.WriteLine("K8850 captured RGB packet tests passed.");
+
+var profileTestDir = Path.Combine(Path.GetTempPath(), "G13Reborn-K8850-" + Guid.NewGuid().ToString("N"));
+try
+{
+    var profileTestPath = Path.Combine(profileTestDir, "profiles.json");
+    var storeTest = K8850Profiles.LoadFrom(profileTestPath);
+    Check(storeTest.Active == "Default" && storeTest.Profiles.Count == 1, "K8850 absent file creates default");
+    storeTest.Profiles[0].Bindings["1:1"] = "A@1000,B";
+    storeTest.Profiles[0].Bindings["4:25"] = "Legacy unfinished draft";
+    storeTest.SaveTo(profileTestPath);
+    string originalProfile = File.ReadAllText(profileTestPath);
+    storeTest.Profiles[0].Bindings["1:1"] = "F13";
+    storeTest.SaveTo(profileTestPath);
+    Check(File.ReadAllText(profileTestPath + ".bak") == originalProfile, "K8850 previous-save backup");
+    var reloadedStore = K8850Profiles.LoadFrom(profileTestPath);
+    Check(reloadedStore.Profiles[0].Bindings["1:1"] == "F13" &&
+        reloadedStore.Profiles[0].Bindings["4:25"] == "Legacy unfinished draft",
+        "K8850 reload preserves current and legacy local drafts");
+    Check(K8850Profiles.ParseSlot("3:25") == (3,25), "K8850 valid slot boundary");
+    foreach (var badSlot in new[] { "01:1", "1:01", "0:1", "17:1", "1:26", "1:0", "1:2:3", "abc", " 1:1" })
+        K8850Reject<InvalidDataException>(() => K8850Profiles.ParseSlot(badSlot), "K8850 rejects malformed slot " + badSlot);
+    string latestProfile = File.ReadAllText(profileTestPath);
+    storeTest.Profiles[0].Bindings["1:26"] = "B";
+    K8850Reject<InvalidDataException>(() => storeTest.SaveTo(profileTestPath), "Invalid store rejected before replacement");
+    Check(File.ReadAllText(profileTestPath) == latestProfile, "Invalid store does not replace good file");
+    File.WriteAllText(profileTestPath, "{ broken");
+    K8850Reject<InvalidDataException>(() => K8850Profiles.LoadFrom(profileTestPath), "Corrupt K8850 store rejected");
+    Check(File.ReadAllText(profileTestPath) == "{ broken" && File.ReadAllText(profileTestPath + ".bak") == originalProfile,
+        "Corrupt store and backup remain untouched");
+    File.WriteAllText(profileTestPath, """{"Profiles":[],"Active":"Default"}""");
+    K8850Reject<InvalidDataException>(() => K8850Profiles.LoadFrom(profileTestPath), "Empty K8850 store rejected");
+}
+finally
+{
+    if (Directory.Exists(profileTestDir)) Directory.Delete(profileTestDir, true);
+}
+Console.WriteLine("K8850 profile storage safety tests passed.");

@@ -18,6 +18,7 @@ internal sealed class K8850Profiles
     public string? MinecraftOptionsPath { get; set; }
     public string? MinecraftClientJarPath { get; set; }
     public bool AutoRefreshMinecraft { get; set; } = true;
+    public bool VerifyK8850Uploads { get; set; } = true;
     public Dictionary<string, string> LastSent { get; set; } = new();
     private static string FilePath => Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "G13Reborn", "k8850-profiles.json");

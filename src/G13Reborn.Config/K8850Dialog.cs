@@ -271,7 +271,9 @@ internal sealed class K8850Dialog : Form
         };
         _capture.Click += (_, _) => CaptureShortcut();
         var uploads = new FlowLayoutPanel { AutoSize = true };
-        uploads.Controls.AddRange(new Control[] { _upload, _modified, _all });
+        var verify = new CheckBox { Text = "Verify after upload", AutoSize = true, Checked = _store.VerifyK8850Uploads };
+        verify.CheckedChanged += (_, _) => _store.VerifyK8850Uploads = verify.Checked;
+        uploads.Controls.AddRange(new Control[] { _upload, _modified, _all, verify });
         root.Controls.Add(uploads);
         root.Controls.Add(_status);
         _refresh.Click += (_, _) => RefreshDevices();
@@ -1201,6 +1203,18 @@ internal sealed class K8850Dialog : Form
         _all.Enabled = ready && _profile.Bindings.Count > 0;
     }
 
+    private void RememberReadback(IEnumerable<K8850ReadbackDecoder.Assignment> assignments)
+    {
+        foreach (var item in assignments)
+        {
+            string key = SentKey(item.Key);
+            _lastRead[key] = item;
+            if (_store.LastSent.TryGetValue(key, out var previous) &&
+                !K8850ReadbackDecoder.Equivalent(item, previous))
+                _store.LastSent.Remove(key);
+        }
+    }
+
     private async Task ReadDeviceProfileAsync()
     {
         if (_busy || _devices.SelectedItem is not Choice choice) return;
@@ -1210,10 +1224,11 @@ internal sealed class K8850Dialog : Form
         foreach (Control control in Controls) control.Enabled = false;
         try
         {
+            foreach (var key in _lastRead.Keys.Where(k => k.StartsWith(choice.Device.Path + "|", StringComparison.OrdinalIgnoreCase)).ToArray())
+                _lastRead.Remove(key);
             var snapshot = await K8850Device.ReadConfigurationAsync(choice.Device);
             var assignments = snapshot.Assignments.Select(K8850ReadbackDecoder.Decode).ToArray();
-            foreach (var item in assignments)
-                _lastRead[SentKey(item.Key)] = item;
+            RememberReadback(assignments);
             string? name = K8850ReadbackReview.Show(this, _profile, assignments, snapshot);
             if (name != null)
             {
@@ -1302,6 +1317,7 @@ internal sealed class K8850Dialog : Form
                 throw new InvalidOperationException("Profile contains unsupported layers above 3. No bindings were written.");
             string layerWarning = reports.Any(r => r[3] != 1)
                 ? "\r\n\r\nIncludes layers 2 or 3. Use the physical layer button to activate them." : "";
+            if (_store.VerifyK8850Uploads) layerWarning += "\r\n\r\nAfter writing, read all three layers to verify uploaded payloads.";
             if (!ReviewUpload(entries, layerWarning)) return;
             _busy = true;
             foreach (Control control in Controls) control.Enabled = false;
@@ -1315,6 +1331,28 @@ internal sealed class K8850Dialog : Form
                 Save();
             }
             _status.Text = $"Sent {reports.Length} binding(s). Use Read from device to verify.";
+            if (_store.VerifyK8850Uploads)
+            {
+                try
+                {
+                    var snapshot = await K8850Device.ReadConfigurationAsync(choice.Device);
+                    var actual = snapshot.Assignments.Select(K8850ReadbackDecoder.Decode).ToArray();
+                    RememberReadback(actual);
+                    var byKey = actual.ToDictionary(a => a.Key);
+                    var mismatches = entries.Where(e => !byKey.TryGetValue(e.Key, out var a) ||
+                        !K8850ReadbackDecoder.Equivalent(a, e.Value)).Select(e => e.Key).ToArray();
+                    Save();
+                    _status.Text = mismatches.Length == 0
+                        ? $"Sent {reports.Length} binding(s); all uploaded payloads match hardware readback."
+                        : $"Sent {reports.Length}; {mismatches.Length} could not be verified: {string.Join(", ", mismatches)}. No automatic retry.";
+                    if (mismatches.Length != 0)
+                        MessageBox.Show(this, _status.Text, "Upload verification", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                catch (Exception ex)
+                {
+                    _status.Text = $"Sent {reports.Length} binding(s); readback verification failed: {ex.Message}. No automatic retry.";
+                }
+            }
         }
         catch (Exception ex) { _status.Text = "Upload not confirmed: " + ex.Message; }
         finally

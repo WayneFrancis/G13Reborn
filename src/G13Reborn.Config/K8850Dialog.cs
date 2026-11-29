@@ -16,7 +16,7 @@ internal sealed class K8850Dialog : Form
     private const string SlotDragFormat = "G13Reborn.K8850.LocalSlot";
     private MinecraftBindings? _minecraftBindings;
     private readonly System.Windows.Forms.Timer _minecraftTimer = new() { Interval = 1500 };
-    private readonly CheckBox _autoMinecraft = new() { Text = "Auto-refresh Minecraft", AutoSize = true };
+    private readonly ToolStripMenuItem _autoMinecraft = new() { Text = "Auto-refresh Minecraft", CheckOnClick = true };
     private readonly Label _minecraftStatus = new() { AutoSize = true, MaximumSize = new Size(850, 0) };
     private readonly record struct OptionsStamp(long Length, DateTime LastWriteUtc);
     private OptionsStamp? _loadedOptionsStamp, _pendingOptionsStamp;
@@ -27,11 +27,11 @@ internal sealed class K8850Dialog : Form
         return new OptionsStamp(info.Length, info.LastWriteTimeUtc);
     }
     private (K8850Profile Profile, string Key, string Binding, string Label)? _copied;
-    private readonly Button _copy = new() { Text = "Copy assignment", AutoSize = true };
-    private readonly Button _paste = new() { Text = "Paste assignment", AutoSize = true };
-    private readonly Button _swap = new() { Text = "Swap with copied slot", AutoSize = true };
-    private readonly Button _undo = new() { Text = "Undo", AutoSize = true, Enabled = false };
-    private readonly Button _redo = new() { Text = "Redo", AutoSize = true, Enabled = false };
+    private readonly ToolStripMenuItem _copy = new() { Text = "Copy assignment" };
+    private readonly ToolStripMenuItem _paste = new() { Text = "Paste assignment" };
+    private readonly ToolStripMenuItem _swap = new() { Text = "Swap with copied slot" };
+    private readonly ToolStripMenuItem _undo = new() { Text = "Undo", Enabled = false };
+    private readonly ToolStripMenuItem _redo = new() { Text = "Redo", Enabled = false };
     private readonly Dictionary<K8850Profile, K8850EditHistory> _histories = new();
     private K8850EditHistory History
     {
@@ -69,16 +69,18 @@ internal sealed class K8850Dialog : Form
     private static readonly string[] GamingLabels = GamingKeys.Take(12)
         .Concat(GamingKeys.Skip(12).Zip(new[] { 115, 112, 125, 121, 123, 92, 120, 119 },
             (key, scan) => $"{key} (scancode.{scan})")).ToArray();
-    private readonly Button _upload = new() { Text = "Upload selected binding", AutoSize = true };
-    private readonly Button _refresh = new() { Text = "Refresh devices", AutoSize = true };
+    private readonly ToolStripMenuItem _upload = new() { Text = "Upload selected binding" };
+    private readonly ToolStripMenuItem _refresh = new() { Text = "Refresh devices" };
     private bool _busy, _loading;
     private K8850Profiles _store = new();
     private K8850Profile _profile = new();
     private readonly ComboBox _profiles = new() { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly TextBox _name = new() { Width = 150, PlaceholderText = "Profile name" };
+    private readonly Label _selectedSlot = new() { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
+    private readonly Button _configureAction = new() { Text = "Edit macro...", AutoSize = true };
+    private readonly Button _readDevice = new() { Text = "Read from device...", AutoSize = true };
     private readonly Dictionary<int, Button> _buttons = new();
-    private readonly Button _modified = new() { Text = "Upload modified", AutoSize = true };
-    private readonly Button _all = new() { Text = "Upload profile", AutoSize = true };
+    private readonly Button _modified = new() { Text = "Upload changes...", AutoSize = true };
+    private readonly ToolStripMenuItem _all = new() { Text = "Upload entire profile..." };
     private string BindingKey => $"{_layer.Value}:{_slot.Value}";
     private string SentKey(string key) => ((Choice?)_devices.SelectedItem)?.Device.Path + "|" + key;
     private readonly Dictionary<string, K8850ReadbackDecoder.Assignment> _lastRead = new();
@@ -101,7 +103,8 @@ internal sealed class K8850Dialog : Form
     public K8850Dialog()
     {
         Text = "K8850 Macropad — experimental";
-        Size = new Size(1000, 650);
+        Size = new Size(1000, 700);
+        MinimumSize = new Size(720, 520);
         StartPosition = FormStartPosition.CenterParent;
         WindowPlacement.Attach(this, "k8850");
         var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
@@ -109,49 +112,89 @@ internal sealed class K8850Dialog : Form
         Controls.Add(root);
         try { _store = K8850Profiles.Load(); }
         catch (Exception ex) { MessageBox.Show("Cannot load profiles: " + ex.Message); throw; }
-        var profiles = new FlowLayoutPanel { AutoSize = true };
-        profiles.Controls.AddRange(new Control[] { _profiles, _name });
-        void Add(string title, Action action)
+        // Commands are grouped by purpose rather than consuming permanent screen space.
+        var menu = new MenuStrip { Dock = DockStyle.Top, ShowItemToolTips = true };
+        var profileMenu = new ToolStripMenuItem("&Profile");
+        var editMenu = new ToolStripMenuItem("&Edit");
+        var deviceMenu = new ToolStripMenuItem("&Device");
+        var minecraftMenu = new ToolStripMenuItem("&Minecraft");
+        var helpMenu = new ToolStripMenuItem("&Help");
+        menu.Items.AddRange(new ToolStripItem[] { profileMenu, editMenu, deviceMenu, minecraftMenu, helpMenu });
+        MainMenuStrip = menu;
+        ToolStripMenuItem Add(ToolStripMenuItem parent, string title, Action action)
         {
-            var b = new Button { Text = title, AutoSize = true };
-            b.Click += (_, _) => { try { action(); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
-            profiles.Controls.Add(b);
+            var item = new ToolStripMenuItem(title);
+            item.Click += (_, _) => {
+                if (_busy) return;
+                try { action(); } catch (Exception ex) { MessageBox.Show(this, ex.Message); }
+            };
+            parent.DropDownItems.Add(item);
+            return item;
         }
-        Add("New", () => CreateProfile(false));
-        Add("Clone", () => CreateProfile(true));
-        Add("Rename", () => { _profile.Name = NewName(); _store.Active = _profile.Name; Save(); ReloadProfiles(); });
-        Add("Delete", () => {
+        void Separator(ToolStripMenuItem parent) => parent.DropDownItems.Add(new ToolStripSeparator());
+
+        Add(profileMenu, "&New...", () => CreateProfile(false));
+        Add(profileMenu, "&Clone...", () => CreateProfile(true));
+        Add(profileMenu, "&Rename...", () => {
+            string? name = NewName(_profile.Name);
+            if (name == null) return;
+            _profile.Name = name; _store.Active = name; Save(); ReloadProfiles();
+        });
+        Add(profileMenu, "&Delete...", () => {
             if (_store.Profiles.Count <= 1) throw new InvalidOperationException("Keep at least one profile.");
             if (MessageBox.Show(this, "Delete local profile?", "Confirm", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             _histories.Remove(_profile);
             if (_copied is { } copy && ReferenceEquals(copy.Profile, _profile)) _copied = null;
             _store.Profiles.Remove(_profile); _store.Active = _store.Profiles[0].Name; Save(); ReloadProfiles();
         });
-        Add("Save", Save);
-        profiles.Controls.AddRange(new Control[] { _undo, _redo });
+        Add(profileMenu, "&Save", Save).ShortcutKeys = Keys.Control | Keys.S;
+        Separator(profileMenu);
+        Add(profileMenu, "Import profile...", ImportProfile);
+        Add(profileMenu, "Export profile...", ExportProfile);
+        Add(profileMenu, "Validate profile...", ValidateProfile);
+        Add(profileMenu, "Generate gaming profile...", GenerateGamingProfile);
+        Add(profileMenu, "Print layout / keycap labels...", () => K8850PrintLayout.Show(this, _profile, (int)_layer.Value, _minecraftBindings, _minecraftStale));
+
+        editMenu.DropDownItems.AddRange(new ToolStripItem[] { _undo, _redo, new ToolStripSeparator(), _copy, _paste, _swap });
+        _undo.ShortcutKeyDisplayString = "Ctrl+Z";
+        _redo.ShortcutKeyDisplayString = "Ctrl+Y";
         _undo.Click += (_, _) => ReplayEdit(false);
         _redo.Click += (_, _) => ReplayEdit(true);
-        Add("Copy layer...", CopyLayer);
-        Add("Print layout...", () => K8850PrintLayout.Show(this, _profile, (int)_layer.Value, _minecraftBindings, _minecraftStale));
-        Add("Validate profile...", ValidateProfile);
-        Add("Export profile...", ExportProfile);
-        Add("Import profile...", ImportProfile);
-        Add("Generate gaming profile...", GenerateGamingProfile);
-        profiles.MaximumSize = new Size(850, 0);
+        Separator(editMenu);
+        Add(editMenu, "Copy layer...", CopyLayer);
+        Add(editMenu, "Edit macro sequence...", EditMacroSequence);
+        Add(editMenu, "Configure mouse action...", EditMouseAction);
+        Add(editMenu, "Forget local assignment", () => {
+            EditLocal("Forget assignment", () => SetLocalAssignment(_profile, BindingKey, null, null)); ShowBinding();
+        });
+
+        deviceMenu.DropDownItems.Add(_refresh);
+        var readMenu = new ToolStripMenuItem("Read from device...");
+        readMenu.Click += async (_, _) => await ReadDeviceProfileAsync();
+        deviceMenu.DropDownItems.Add(readMenu);
+        deviceMenu.DropDownItems.Add(_upload);
+        deviceMenu.DropDownItems.Add(_all);
+        var verify = new ToolStripMenuItem("Verify after upload") { CheckOnClick = true, Checked = _store.VerifyK8850Uploads };
+        verify.CheckedChanged += (_, _) => _store.VerifyK8850Uploads = verify.Checked;
+        deviceMenu.DropDownItems.Add(verify);
+        Separator(deviceMenu);
+        var advanced = new ToolStripMenuItem("Advanced");
+        deviceMenu.DropDownItems.Add(advanced);
+        Add(advanced, "Readback diagnostics...", () => K8850Diagnostics.Show(this, (_devices.SelectedItem as Choice)?.Device));
+        Add(advanced, "RGB lighting (experimental)...", () => K8850LightingDialog.Show(this, (_devices.SelectedItem as Choice)?.Device, (int)_layer.Value));
+        deviceMenu.DropDownOpening += (_, _) => readMenu.Enabled = _readDevice.Enabled;
+        Add(helpMenu, "Layer help / test...", ShowLayerHelp);
+
+        var profiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        profiles.Controls.AddRange(new Control[] { new Label { Text = "Profile", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
+            _profiles, new Label { Text = "Device", AutoSize = true, Margin = new Padding(12, 8, 3, 0) }, _devices });
+        _devices.Width = 380;
         root.Controls.Add(profiles);
-        root.Controls.Add(_devices);
-        var devicesRow = new FlowLayoutPanel { AutoSize = true };
-        devicesRow.Controls.Add(_refresh);
-        var diagnostics = new Button { Text = "Readback diagnostics...", AutoSize = true };
-        diagnostics.Click += (_, _) => K8850Diagnostics.Show(this, (_devices.SelectedItem as Choice)?.Device);
-        devicesRow.Controls.Add(diagnostics);
-        var readDevice = new Button { Text = "Read from device...", AutoSize = true };
-        readDevice.Click += async (_, _) => await ReadDeviceProfileAsync();
-        devicesRow.Controls.Add(readDevice);
-        var lighting = new Button { Text = "RGB lighting...", AutoSize = true };
-        lighting.Click += (_, _) => K8850LightingDialog.Show(this, (_devices.SelectedItem as Choice)?.Device, (int)_layer.Value);
-        devicesRow.Controls.Add(lighting);
-        root.Controls.Add(devicesRow);
+        var selection = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        selection.Controls.AddRange(new Control[] { new Label { Text = "Editing layer", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
+            _layer, _layerName });
+        root.Controls.Add(selection);
+        root.Controls.Add(new Label { Text = "Select a key or encoder action to edit. Drag to swap; Ctrl+drag to copy.", AutoSize = true });
         var layout = new TableLayoutPanel { ColumnCount = 7, RowCount = 4, AutoSize = true };
         for (int i = 1; i <= 16; i++)
         {
@@ -171,33 +214,18 @@ internal sealed class K8850Dialog : Form
             layout.Controls.Add(button, 4+a, n);
         }
         root.Controls.Add(layout);
-        root.Controls.Add(new Label { Text = "Drag configured slots to swap; Ctrl+drag copies. Dropping onto unknown slots copies by default.", AutoSize = true });
-        var selection = new FlowLayoutPanel { AutoSize = true };
-        selection.Controls.AddRange(new Control[] { new Label { Text = "Slot", AutoSize = true }, _slot,
-            new Label { Text = "Edit layer", AutoSize = true }, _layer });
-        var layerHelp = new Button { Text = "Layer help / test...", AutoSize = true };
-        layerHelp.Click += (_, _) => ShowLayerHelp();
-        selection.Controls.AddRange(new Control[] { _layerName, layerHelp });
-        root.Controls.Add(selection);
-        root.Controls.Add(new Label { Text = "Assignment (select an action or capture a keyboard shortcut)", AutoSize = true });
-        var editor = new FlowLayoutPanel { AutoSize = true, MaximumSize = new Size(850, 0) };
+        var selectedRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        selectedRow.Controls.AddRange(new Control[] { _selectedSlot, new Label { Text = "Slot", AutoSize = true }, _slot,
+            new Label { Text = "Action label", AutoSize = true }, _actionLabel });
+        root.Controls.Add(selectedRow);
+        var editor = new FlowLayoutPanel { AutoSize = true, MaximumSize = new Size(900, 0) };
         _category.Items.AddRange(new object[] { "Keyboard", GamingCategory, "Extended keyboard", "Multimedia", "Mouse", "Advanced / hex" });
-        editor.Controls.AddRange(new Control[] { _category, _tokens, _capture });
-        var macro = new Button { Text = "Edit macro sequence...", AutoSize = true };
-        macro.Click += (_, _) => {
-            try { EditMacroSequence(); }
+        editor.Controls.AddRange(new Control[] { _category, _tokens, _capture, _configureAction });
+        _configureAction.Click += (_, _) => {
+            if (_busy) return;
+            try { if (_category.Text == "Mouse") EditMouseAction(); else EditMacroSequence(); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message); }
         };
-        editor.Controls.Add(macro);
-        var mouse = new Button { Text = "Configure mouse action...", AutoSize = true };
-        mouse.Click += (_, _) => {
-            try { EditMouseAction(); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message); }
-        };
-        editor.Controls.Add(mouse);
-        var forget = new Button { Text = "Forget local assignment", AutoSize = true };
-        forget.Click += (_, _) => { EditLocal("Forget assignment", () => SetLocalAssignment(_profile, BindingKey, null, null)); ShowBinding(); };
-        editor.Controls.Add(forget);
         root.Controls.Add(editor);
         _modifiers.Controls.Add(new Label { Text = "Modifiers:", AutoSize = true });
         foreach (var check in _modifierChecks)
@@ -206,27 +234,20 @@ internal sealed class K8850Dialog : Form
             check.CheckedChanged += (_, _) => { if (!_loading) StoreEditorBinding(); };
         }
         root.Controls.Add(_modifiers);
-        var metadata = new FlowLayoutPanel { AutoSize = true, MaximumSize = new Size(850, 0) };
-        metadata.Controls.AddRange(new Control[] { new Label { Text = "Action label", AutoSize = true },
-            _actionLabel, _copy, _paste, _swap });
-        root.Controls.Add(metadata);
-        var minecraft = new FlowLayoutPanel { AutoSize = true, MaximumSize = new Size(850, 0) };
-        void AddMinecraft(string title, Action action)
-        {
-            var button = new Button { Text = title, AutoSize = true };
-            button.Click += (_, _) => { try { action(); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
-            minecraft.Controls.Add(button);
-        }
-        AddMinecraft("Minecraft options...", SelectMinecraftOptions);
-        AddMinecraft("Refresh Minecraft bindings", RefreshMinecraftBindings);
-        AddMinecraft("Minecraft client JAR...", SelectMinecraftClient);
-        AddMinecraft("Auto-detect client JAR", () => {
+        Add(minecraftMenu, "Link Minecraft options...", SelectMinecraftOptions);
+        Add(minecraftMenu, "Refresh bindings", RefreshMinecraftBindings);
+        Add(minecraftMenu, "Browse actions...", BrowseMinecraftActions);
+        Add(minecraftMenu, "Find unused gaming keys...", FindUnusedGamingKeys);
+        Add(minecraftMenu, "Suggest action labels...", SuggestMinecraftLabels);
+        Separator(minecraftMenu);
+        minecraftMenu.DropDownItems.Add(_autoMinecraft);
+        var minecraftAdvanced = new ToolStripMenuItem("Advanced");
+        minecraftMenu.DropDownItems.Add(minecraftAdvanced);
+        Add(minecraftAdvanced, "Select client JAR...", SelectMinecraftClient);
+        Add(minecraftAdvanced, "Auto-detect client JAR", () => {
             _store.MinecraftClientJarPath = null; Save(); RefreshMinecraftBindings();
         });
-        AddMinecraft("Browse Minecraft actions...", BrowseMinecraftActions);
-        AddMinecraft("Find unused gaming keys...", FindUnusedGamingKeys);
-        AddMinecraft("Suggest action labels...", SuggestMinecraftLabels);
-        AddMinecraft("Clear Minecraft link", () => {
+        Add(minecraftAdvanced, "Clear Minecraft link", () => {
             _store.MinecraftOptionsPath = null; _store.MinecraftClientJarPath = null; _minecraftBindings = null; _loadedOptionsStamp = _pendingOptionsStamp = null;
             _minecraftStale = false; _minecraftStatus.Text = "Minecraft not linked."; Save(); RefreshLabels();
             _status.Text = "Minecraft keybinding link cleared.";
@@ -237,8 +258,6 @@ internal sealed class K8850Dialog : Form
             _pendingOptionsStamp = null;
             _minecraftTimer.Enabled = _autoMinecraft.Checked;
         };
-        minecraft.Controls.Add(_autoMinecraft);
-        root.Controls.Add(minecraft);
         root.Controls.Add(_minecraftStatus);
         _minecraftStatus.Text = "Minecraft not linked.";
         _minecraftTimer.Tick += (_, _) => PollMinecraftOptions();
@@ -273,12 +292,19 @@ internal sealed class K8850Dialog : Form
             // Browsing categories does not erase the existing binding.
         };
         _capture.Click += (_, _) => CaptureShortcut();
-        var uploads = new FlowLayoutPanel { AutoSize = true };
-        var verify = new CheckBox { Text = "Verify after upload", AutoSize = true, Checked = _store.VerifyK8850Uploads };
-        verify.CheckedChanged += (_, _) => _store.VerifyK8850Uploads = verify.Checked;
-        uploads.Controls.AddRange(new Control[] { _upload, _modified, _all, verify });
-        root.Controls.Add(uploads);
-        root.Controls.Add(_status);
+        // Keep the two routine hardware operations and status pinned below the editor.
+        var footer = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 2, Padding = new Padding(12, 4, 12, 6) };
+        var uploads = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        var uploadOptions = new Button { Text = "More upload options...", AutoSize = true };
+        uploadOptions.Click += (_, _) => deviceMenu.ShowDropDown();
+        uploads.Controls.AddRange(new Control[] { _readDevice, _modified, uploadOptions });
+        _readDevice.Click += async (_, _) => await ReadDeviceProfileAsync();
+        footer.Controls.Add(uploads, 0, 0);
+        _status.MaximumSize = new Size(900, 0);
+        footer.Controls.Add(_status, 0, 1);
+        Controls.Add(footer);
+        Controls.Add(menu);
         _refresh.Click += (_, _) => RefreshDevices();
         _upload.Click += async (_, _) => await UploadAsync(0);
         _modified.Click += async (_, _) => await UploadAsync(1);
@@ -638,16 +664,36 @@ internal sealed class K8850Dialog : Form
     }
 
     private void Save() { History.BreakGroup(); _store.Save(); }
-    private string NewName()
+    private string? NewName(string initial = "")
     {
-        var name = _name.Text.Trim();
-        if (name.Length == 0 || _store.Profiles.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException("Enter a unique profile name.");
-        return name;
+        using var dialog = new Form { Text = "Profile name", Size = new Size(420, 150),
+            FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        var name = new TextBox { Width = 365, Text = initial, MaxLength = 100 };
+        var ok = new Button { Text = "OK", AutoSize = true };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        panel.Controls.AddRange(new Control[] { name, ok, cancel });
+        dialog.Controls.Add(panel);
+        dialog.AcceptButton = ok;
+        dialog.CancelButton = cancel;
+        ok.Click += (_, _) => {
+            if (string.IsNullOrWhiteSpace(name.Text) || _store.Profiles.Any(p =>
+                p.Name.Equals(name.Text.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show(dialog, "Enter a unique profile name.");
+                return;
+            }
+            dialog.DialogResult = DialogResult.OK;
+        };
+        name.SelectAll();
+        return dialog.ShowDialog(this) == DialogResult.OK ? name.Text.Trim() : null;
     }
     private void CreateProfile(bool clone)
     {
-        var p = new K8850Profile { Name = NewName(), Bindings = clone ? new(_profile.Bindings) : new(),
+        string? name = NewName(clone ? _profile.Name + " copy" : "");
+        if (name == null) return;
+        var p = new K8850Profile { Name = name, Bindings = clone ? new(_profile.Bindings) : new(),
             LayerNames = clone ? new(_profile.LayerNames) : new(), Labels = clone ? new(_profile.Labels) : new() };
         _store.Profiles.Add(p); _store.Active = p.Name; Save(); ReloadProfiles();
     }
@@ -706,7 +752,7 @@ internal sealed class K8850Dialog : Form
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
             WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
         dialog.Controls.Add(panel);
-        var name = new TextBox { Width = 300, Text = string.IsNullOrWhiteSpace(_name.Text) ? "Gaming" : _name.Text.Trim() };
+        var name = new TextBox { Width = 300, Text = "Gaming" };
         var layer = new NumericUpDown { Minimum = 1, Maximum = 3, Value = _layer.Value };
         panel.Controls.Add(new Label { Text = "New profile name", AutoSize = true });
         panel.Controls.Add(name);
@@ -957,6 +1003,10 @@ internal sealed class K8850Dialog : Form
         else _tokens.Text = category == "Advanced / hex" && value.StartsWith("hex:", StringComparison.OrdinalIgnoreCase)
             ? value[4..].Trim() : value;
         _capture.Enabled = category is "Keyboard" or "Extended keyboard";
+        _capture.Visible = _capture.Enabled;
+        _configureAction.Visible = keyboard || category == "Mouse";
+        _configureAction.Text = category == "Mouse" ? "Configure mouse..." : "Edit macro...";
+        _modifiers.Visible = keyboard;
     }
 
     private void EditMouseAction()
@@ -1133,8 +1183,8 @@ internal sealed class K8850Dialog : Form
         var redo = History.RedoDescription;
         _undo.Enabled = !_busy && undo != null;
         _redo.Enabled = !_busy && redo != null;
-        _tooltips.SetToolTip(_undo, undo == null ? "No local edits to undo" : "Undo: " + undo + " (Ctrl+Z)");
-        _tooltips.SetToolTip(_redo, redo == null ? "No local edits to redo" : "Redo: " + redo + " (Ctrl+Y)");
+        _undo.ToolTipText = undo == null ? "No local edits to undo" : "Undo: " + undo + " (Ctrl+Z)";
+        _redo.ToolTipText = redo == null ? "No local edits to redo" : "Redo: " + redo + " (Ctrl+Y)";
     }
 
     private void ReplayEdit(bool redo)
@@ -1149,7 +1199,7 @@ internal sealed class K8850Dialog : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (!_busy && !_name.ContainsFocus && !_slot.ContainsFocus && !_layer.ContainsFocus)
+        if (!_busy && !_slot.ContainsFocus && !_layer.ContainsFocus)
         {
             if (keyData == (Keys.Control | Keys.Z))
             {
@@ -1167,8 +1217,13 @@ internal sealed class K8850Dialog : Form
 
     private void RefreshLabels()
     {
+        int selected = (int)_slot.Value;
+        _selectedSlot.Text = selected <= 16 ? $"K{selected}" : $"R{(selected-17)/3+1} {new[] { "CCW", "Press", "CW" }[(selected-17)%3]}";
         foreach (var (slot, button) in _buttons)
         {
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = slot == selected ? 3 : 1;
+            button.FlatAppearance.BorderColor = slot == selected ? SystemColors.Highlight : SystemColors.ControlDark;
             var key = $"{_layer.Value}:{slot}";
             var label = slot <= 16 ? $"K{slot}" : $"R{(slot-17)/3+1} {new[] { "CCW", "Press", "CW" }[(slot-17)%3]}";
             var custom = _profile.Labels.GetValueOrDefault(key, "");
@@ -1201,6 +1256,7 @@ internal sealed class K8850Dialog : Form
     private void UpdateUpload()
     {
         bool ready = !_busy && _devices.SelectedItem is Choice c && c.Device.OutputLength is 64 or 65;
+        _readDevice.Enabled = ready;
         _upload.Enabled = ready && _profile.Bindings.ContainsKey(BindingKey);
         _modified.Enabled = ready && _profile.Bindings.Any(x => Changed(x.Key, x.Value));
         _all.Enabled = ready && _profile.Bindings.Count > 0;

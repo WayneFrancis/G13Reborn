@@ -40,29 +40,35 @@ internal static class K8850ReadbackDecoder
                 if (report[5] > 1 || count is < 1 or > 18)
                     return Unsupported("Unsupported keyboard flags or token count.");
                 var tokens = new List<byte>();
+                var delays = new List<int>();
                 for (int i = 0; i < count; i++)
                 {
                     int offset = 7 + 3 * i;
-                    if (report[offset] != 0 || report[offset + 1] != 0)
-                        return Unsupported("Nonzero timing/unknown token fields; retained in raw backup only.");
-                    tokens.Add(report[offset + 2]);
+                    int delay = (report[offset] << 8) | report[offset + 1];
+                    byte token = report[offset + 2];
+                    if (delay > K8850Protocol.MaxDelayMilliseconds || (delay != 0 && token is >= 0xf1 and <= 0xf8))
+                        return Unsupported("Unsupported timing fields; retained in raw backup only.");
+                    tokens.Add(token);
+                    delays.Add(delay);
                 }
                 if (tokens.Contains((byte)0)) return Unsupported("Zero key token has unknown semantics.");
                 var chords = new List<string>();
                 var modifiers = new List<string>();
                 string[] modifierNames = { "Ctrl", "Shift", "Alt", "Win", "RCtrl", "RShift", "RAlt", "RWin" };
                 bool named = true;
-                foreach (byte token in tokens)
+                for (int i = 0; i < tokens.Count; i++)
                 {
+                    byte token = tokens[i];
                     if (token is >= 0xf1 and <= 0xf8) modifiers.Add(modifierNames[token - 0xf1]);
                     else if (KeyNames.TryGetValue(token, out string? key))
                     {
-                        chords.Add(string.Join("+", modifiers.Append(key)));
+                        chords.Add(K8850Binding.WithTiming(string.Join("+", modifiers.Append(key)), delays[i]));
                         modifiers.Clear();
                     }
                     else { named = false; break; }
                 }
                 if (modifiers.Count != 0 && named) return Unsupported("Trailing modifier token.");
+                if (!named && delays.Any(d => d != 0)) return Unsupported("Timed unknown key token; raw backup only.");
                 binding = named ? string.Join(",", chords) : "hex: " + string.Join(" ", tokens.Select(t => t.ToString("X2")));
                 break;
             case 2:

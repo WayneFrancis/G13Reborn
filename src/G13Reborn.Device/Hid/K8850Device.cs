@@ -64,6 +64,56 @@ public static class K8850Device
         }
     }
 
+    public sealed record ReadbackSnapshot(byte[] Identity, IReadOnlyList<byte[]> Assignments);
+
+    public static async Task<ReadbackSnapshot> ReadConfigurationAsync(Interface device,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        var current = DescribeInterfaces().SingleOrDefault(x =>
+            x.Path.Equals(device.Path, StringComparison.OrdinalIgnoreCase) &&
+            x.Path.Contains("vid_514c&pid_8850&mi_00", StringComparison.OrdinalIgnoreCase) &&
+            x.UsagePage == 0xff00 && x.Usage == 1 && x.Version == 0x0100 &&
+            x.InputLength == 65 && x.OutputLength == 65 && x.FeatureLength == 0)
+            ?? throw new NotSupportedException("Readback requires the captured 65-byte K8850 vendor interface (revision 0100).");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        // Independent overlapped handles avoid FileStream's read/write serialization.
+        using var inputHandle = NativeHid.OpenK8850Input(current.Path);
+        using var outputHandle = NativeHid.OpenK8850Output(current.Path);
+        using var input = new FileStream(inputHandle, FileAccess.Read, 1, isAsync: true);
+        using var output = new FileStream(outputHandle, FileAccess.Write, 1, isAsync: true);
+
+        async Task<byte[]> Receive()
+        {
+            var report = new byte[K8850ReadbackProtocol.ReportLength];
+            int count = await input.ReadAsync(report.AsMemory(), ct).ConfigureAwait(false);
+            if (count != report.Length)
+                throw new InvalidDataException($"Unexpected K8850 input report length: {count}.");
+            return report;
+        }
+
+        await output.WriteAsync(K8850ReadbackProtocol.Initialize().AsMemory(), ct).ConfigureAwait(false);
+        var identity = await Receive().ConfigureAwait(false);
+        if (!K8850ReadbackProtocol.IsExpectedIdentity(identity))
+            throw new InvalidDataException("Unexpected K8850 initialization response. No layer queries sent.");
+        var assignments = new List<byte[]>(75);
+        for (int layer = 1; layer <= 3; layer++)
+        {
+            await output.WriteAsync(K8850ReadbackProtocol.RequestLayer(layer).AsMemory(), ct).ConfigureAwait(false);
+            var seen = new HashSet<int>();
+            for (int i = 0; i < 25; i++)
+            {
+                var report = await Receive().ConfigureAwait(false);
+                int slot = K8850ReadbackProtocol.ValidateAssignment(report, layer);
+                if (!seen.Add(slot)) throw new InvalidDataException($"Duplicate slot {slot} on layer {layer}.");
+                assignments.Add(report);
+            }
+        }
+        return new(identity, assignments.AsReadOnly());
+    }
+
     public static async Task UploadAsync(Interface device, byte[] binding,
         CancellationToken cancellationToken = default)
     {

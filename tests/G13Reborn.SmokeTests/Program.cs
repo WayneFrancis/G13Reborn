@@ -1823,3 +1823,23 @@ var unknownReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
 unknownReadback[63] = 1;
 Check(K8850ReadbackDecoder.Decode(unknownReadback).Binding == null, "K8850 unknown tail not silently discarded");
 Console.WriteLine("K8850 readback decoder tests passed.");
+
+foreach (string mouseReadbackBinding in new[] { "Left Click", "Right Click", "Middle Click", "Wheel Up", "Wheel Down",
+    "Mouse: Ctrl+Move -128 127", "Mouse: Alt+Wheel -3", "Mouse: Shift+Left Click" })
+{
+    var rawMouse = AsReadback(K8850Binding.Encode(4, 2, mouseReadbackBinding), 1);
+    var decodedMouse = K8850ReadbackDecoder.Decode(rawMouse);
+    Check(decodedMouse.Binding != null && K8850ReadbackDecoder.Equivalent(decodedMouse, mouseReadbackBinding),
+        "K8850 mouse readback payload round trip: " + mouseReadbackBinding);
+    rawMouse[5] = 0;
+    Check(K8850ReadbackDecoder.Decode(rawMouse).Binding == null, "K8850 unexpected mouse header rejected");
+}
+var unsupportedMouse = AsReadback(K8850Binding.Encode(4, 2, "Left Click"), 1);
+unsupportedMouse[15] = 10;
+Check(K8850ReadbackDecoder.Decode(unsupportedMouse).Binding == null, "K8850 mixed mouse actions not silently imported");
+var unknownMouseTail = AsReadback(K8850Binding.Encode(4, 2, "Wheel Up"), 1);
+unknownMouseTail[63] = 1;
+Check(K8850ReadbackDecoder.Decode(unknownMouseTail).Binding == null, "K8850 unknown mouse data not silently imported");
+Check(!K8850ReadbackDecoder.Equivalent(K8850ReadbackDecoder.Decode(
+    AsReadback(K8850Binding.Encode(4, 2, "Wheel Up"), 1)), "Wheel Down"), "K8850 changed mouse binding detected");
+Console.WriteLine("K8850 mouse readback decoder tests passed.");

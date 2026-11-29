@@ -1,6 +1,56 @@
 # G13Reborn
 
-A replacement configuration and input-routing application for the Logitech G13 Advanced Gameboard on Windows.
+A replacement configuration and input-routing application for the Logitech G13 Advanced Gameboard on Windows. Also includes a standalone hardware configuration editor for the K8850 16-key, 3-encoder USB macropad.
+
+## K8850 USB macropad
+
+The **K8850 Macropad** button in G13Reborn.Config opens a separate editor for the 16-key, three-rotary-encoder CH57x-style macropad. A Logitech G13, vJoy and the virtual HID driver are not required for this editor. The macropad stores assignments in its own firmware and emits ordinary keyboard, mouse and consumer-control reports without G13Reborn running.
+
+**Tested device:** wired USB VID `514C`, PID `8850`, 16 keys, three encoders (counterclockwise, press and clockwise), three physical layers, revision `0100`, vendor interface MI_00, 65-byte input/output reports. Devices sharing these identifiers may have different firmware; compatibility with every variant is not guaranteed.
+
+### Getting started
+
+1. Connect the macropad and close its original configuration utility. Run the Config app using the commands below, then open **K8850 Macropad**.
+2. Select the device and click **Read from device...**. On the tested hardware, the editor reads 75 stored assignments across three layers. Review the comparison, optionally save a raw JSON backup, and import decoded assignments as a new local profile. The raw backup is archival, not a hardware restore file.
+3. Choose an **editing layer**, click a key or encoder action, and choose an assignment category. Edit the shortcut and modifiers or open the contextual macro/mouse editor. Right-click a slot for copy, paste, swap and other commands; drag to swap or Ctrl+drag to copy.
+4. Use **Upload changes...** to review and send changed assignments. **More uploads** offers selected-slot and whole-profile uploads. **Device > Verify after upload** is enabled by default and compares the stored payloads with the intended assignments.
+5. Test in a harmless application such as Notepad. Use the physical layer button to change hardware layers; the editor cannot detect the active hardware layer.
+
+Local editing and saving do not write hardware. Unknown/unassigned local slots are not erased or uploaded. Readback verification checks supported payloads, not unidentified flags or every byte of firmware state. A successful USB write alone is not proof that firmware stored the intended value. If an upload is interrupted, read from the device before retrying.
+
+### Assignment examples
+
+| Assignment | Meaning |
+| --- | --- |
+| `F13`, `Ctrl+F14` | Keyboard keys or chords |
+| `International 1`, `Language 3` | Extended HID usages |
+| `A,D,B,B,B,B,E` | Hardware keyboard sequence |
+| `A@1000,B@1000,C` | Timed sequence; observed delay before the associated key |
+| `Volume Up`, `Next Track` | Consumer/media controls |
+| `Left Click`, `Wheel Down` | Mouse actions |
+| `Mouse: Ctrl+Wheel -3`, `Mouse: Move 10 -10` | Modified scroll and relative movement |
+| `hex: 68` | Advanced raw keyboard token sequence |
+
+Hardware keyboard macros have an 18-token budget (modifiers count as tokens). Delay fields are limited by the application to 0–6000 ms per non-modifier key. Exact timing and maximum firmware delay are not established for every variant.
+
+### Profiles and Minecraft
+
+- **Profile**: create, clone, rename, delete, import/export, validate, generate gaming profiles, and print keycap labels/reference sheets.
+- **Edit**: undo/redo, assignment and layer copy, macro and mouse configuration.
+- **Minecraft**: link the instance's `options.txt`, browse saved keybindings, identify unused gaming keys and suggest action labels. Auto-refresh reads the saved file; it does not modify Minecraft. Vanilla/mod translation data is read from available client/mod JARs.
+- **Device > Advanced**: diagnostics and experimental RGB configuration. The tested unit appears to have only a green power indicator and transient blue layer indicators; programmable RGB had no visible effect even in the vendor utility.
+
+Profiles and settings are saved separately from G13 profiles in `%LOCALAPPDATA%\G13Reborn\k8850-profiles.json`. Each replacement retains the previous saved version as `k8850-profiles.json.bak`. If loading fails, close the app, preserve the damaged file, and inspect/copy the backup into place manually; the application does not silently overwrite a corrupt store. Export important profiles separately for longer-term backups. Lighting presets use a separate `k8850-lighting.json` file.
+
+### Known limitations
+
+- Active hardware layer is not exposed by the observed USB reports. Editing-layer selection is independent.
+- RGB is experimental, not verified on compatible illuminated hardware, and has no known readback. Do not assume RGB support based on the vendor utility alone.
+- Unsupported readback data is not silently converted into ordinary assignments; raw export preserves the assignment reports. Some flags are still unknown.
+- Extended key and multimedia support depends on Windows and the target game/application. The tested Minecraft setup recognises F13–F24 and some International/Language keys; not all HID usages are usable in every game.
+- No automatic application-based K8850 hardware profile switching or host-side G13 macro forwarding is required or implied by the hardware editor.
+
+Protocol references: [ch57x-keyboard-tool](https://github.com/kriomant/ch57x-keyboard-tool), [matching-device discussion](https://github.com/kriomant/ch57x-keyboard-tool/issues/153), and physical USB captures from the tested device. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for verification history and unresolved fields.
 
 ## Verified hardware milestone
 

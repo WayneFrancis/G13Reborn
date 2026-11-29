@@ -81,7 +81,17 @@ internal sealed class K8850Dialog : Form
     private readonly Button _all = new() { Text = "Upload profile", AutoSize = true };
     private string BindingKey => $"{_layer.Value}:{_slot.Value}";
     private string SentKey(string key) => ((Choice?)_devices.SelectedItem)?.Device.Path + "|" + key;
-    private bool Changed(string key, string value) => !_store.LastSent.TryGetValue(SentKey(key), out var sent) || sent != value;
+    private readonly Dictionary<string, K8850ReadbackDecoder.Assignment> _lastRead = new();
+    private bool Changed(string key, string value)
+    {
+        if (_lastRead.TryGetValue(SentKey(key), out var actual))
+            return !K8850ReadbackDecoder.Equivalent(actual, value);
+        return !_store.LastSent.TryGetValue(SentKey(key), out var sent) || sent != value;
+    }
+    private string AssignmentStatus(string key, string value) =>
+        _lastRead.TryGetValue(SentKey(key), out var actual)
+            ? (K8850ReadbackDecoder.Equivalent(actual, value) ? " [read match]" : " *")
+            : (Changed(key, value) ? " *" : " [sent]");
 
     private sealed record Choice(K8850Device.Interface Device)
     {
@@ -135,6 +145,9 @@ internal sealed class K8850Dialog : Form
         var diagnostics = new Button { Text = "Readback diagnostics...", AutoSize = true };
         diagnostics.Click += (_, _) => K8850Diagnostics.Show(this, (_devices.SelectedItem as Choice)?.Device);
         devicesRow.Controls.Add(diagnostics);
+        var readDevice = new Button { Text = "Read from device...", AutoSize = true };
+        readDevice.Click += async (_, _) => await ReadDeviceProfileAsync();
+        devicesRow.Controls.Add(readDevice);
         root.Controls.Add(devicesRow);
         var layout = new TableLayoutPanel { ColumnCount = 7, RowCount = 4, AutoSize = true };
         for (int i = 1; i <= 16; i++)
@@ -1155,10 +1168,12 @@ internal sealed class K8850Dialog : Form
             var label = slot <= 16 ? $"K{slot}" : $"R{(slot-17)/3+1} {new[] { "CCW", "Press", "CW" }[(slot-17)%3]}";
             var custom = _profile.Labels.GetValueOrDefault(key, "");
             string assignment = _profile.Bindings.TryGetValue(key, out var value)
-                ? value + (Changed(key, value) ? " *" : " [sent]") : "Unknown";
+                ? value + AssignmentStatus(key, value) : "Unknown";
             button.Text = label + "\n" + (string.IsNullOrWhiteSpace(custom) ? assignment : custom + "\n" + assignment);
             var matches = value != null ? _minecraftBindings?.Match(value) : null;
             string tooltip = button.Text;
+            if (_lastRead.TryGetValue(SentKey(key), out var actual))
+                tooltip += "\n\nLast hardware read: " + (actual.Binding ?? "Unsupported") + "\n" + actual.Note;
             if (_minecraftStale && _minecraftBindings != null) tooltip += "\n\nMinecraft data: last successful snapshot (stale).";
             if (matches is { Count: > 0 })
                 tooltip += "\n\nMinecraft saved bindings:\n" + string.Join("\n", matches.Select(id => _minecraftBindings!.Describe(id)));
@@ -1186,8 +1201,54 @@ internal sealed class K8850Dialog : Form
         _all.Enabled = ready && _profile.Bindings.Count > 0;
     }
 
+    private async Task ReadDeviceProfileAsync()
+    {
+        if (_busy || _devices.SelectedItem is not Choice choice) return;
+        if (MessageBox.Show(this, "Close the manufacturer utility first. Read all three layers? No assignments will be written.",
+            "Read hardware configuration", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        _busy = true;
+        foreach (Control control in Controls) control.Enabled = false;
+        try
+        {
+            var snapshot = await K8850Device.ReadConfigurationAsync(choice.Device);
+            var assignments = snapshot.Assignments.Select(K8850ReadbackDecoder.Decode).ToArray();
+            foreach (var item in assignments)
+                _lastRead[SentKey(item.Key)] = item;
+            string? name = K8850ReadbackReview.Show(this, _profile, assignments, snapshot);
+            if (name != null)
+            {
+                string unique = name;
+                for (int i = 2; _store.Profiles.Any(p => p.Name.Equals(unique, StringComparison.OrdinalIgnoreCase)); i++)
+                    unique = $"{name} ({i})";
+                var imported = new K8850Profile { Name = unique };
+                foreach (var item in assignments.Where(a => a.Binding != null))
+                {
+                    imported.Bindings[item.Key] = item.Binding!;
+                    if (K8850ReadbackDecoder.Equivalent(item, _profile.Bindings.GetValueOrDefault(item.Key)) &&
+                        _profile.Labels.TryGetValue(item.Key, out var label))
+                        imported.Labels[item.Key] = label;
+                }
+                _store.Profiles.Add(imported);
+                _store.Active = imported.Name;
+                Save();
+                ReloadProfiles();
+                _status.Text = $"Imported {imported.Bindings.Count} decoded assignments into '{unique}'. Hardware unchanged.";
+            }
+            else _status.Text = $"Read {assignments.Length} assignments. No profile changes.";
+        }
+        catch (OperationCanceledException) { _status.Text = "Readback timed out. No profile changes."; }
+        catch (Exception ex) { _status.Text = "Read/import failed: " + ex.Message; }
+        finally
+        {
+            _busy = false;
+            foreach (Control control in Controls) control.Enabled = true;
+            RefreshLabels();
+        }
+    }
+
     private void RefreshDevices()
     {
+        _lastRead.Clear();
         _devices.Items.Clear();
         try
         {
@@ -1206,11 +1267,12 @@ internal sealed class K8850Dialog : Form
         var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
             AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             RowHeadersVisible = false };
-        foreach (var title in new[] { "Layer:slot", "Action label", "Last sent (not readback)", "New assignment" })
+        foreach (var title in new[] { "Layer:slot", "Action label", "Last read or sent", "New assignment" })
             grid.Columns.Add(title, title);
         foreach (var entry in entries.OrderBy(x => int.Parse(x.Key.Split(':')[0])).ThenBy(x => int.Parse(x.Key.Split(':')[1])))
             grid.Rows.Add(entry.Key, _profile.Labels.GetValueOrDefault(entry.Key, ""),
-                _store.LastSent.GetValueOrDefault(SentKey(entry.Key), "Unknown"), entry.Value);
+                _lastRead.TryGetValue(SentKey(entry.Key), out var actual) ? (actual.Binding ?? "Unsupported") + " [read]" :
+                    _store.LastSent.GetValueOrDefault(SentKey(entry.Key), "Unknown") + " [sent history]", entry.Value);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48 };
         var upload = new Button { Text = "Confirm hardware upload", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -1246,11 +1308,13 @@ internal sealed class K8850Dialog : Form
             for (int i = 0; i < reports.Length; i++)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                _lastRead.Remove(SentKey(entries[i].Key));
+                _store.LastSent.Remove(SentKey(entries[i].Key));
                 await K8850Device.UploadAsync(choice.Device, reports[i], timeout.Token);
                 _store.LastSent[SentKey(entries[i].Key)] = entries[i].Value;
                 Save();
             }
-            _status.Text = $"Sent {reports.Length} binding(s). No firmware readback available.";
+            _status.Text = $"Sent {reports.Length} binding(s). Use Read from device to verify.";
         }
         catch (Exception ex) { _status.Text = "Upload not confirmed: " + ex.Message; }
         finally

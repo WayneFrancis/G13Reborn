@@ -1867,3 +1867,14 @@ badTimed = AsReadback(timedMacroPacket);
 badTimed[11] = 1;
 Check(K8850ReadbackDecoder.Decode(badTimed).Binding == null, "Unknown modifier timing rejected");
 Console.WriteLine("K8850 experimental timing tests passed.");
+
+var capturedRgb = Convert.FromHexString("8B00000000FFFFFF3000008B00FFFF0000FF8000808B0000FFA500FFFF967DFF00008B8B228B22FF00FFFF6666FFC864");
+var rgbReport = K8850Protocol.Lighting(1, 1, capturedRgb);
+Check(rgbReport.Length == 65 && rgbReport.SequenceEqual(Convert.FromHexString(
+    "03FEB000018B00000000FFFFFF3000008B00FFFF0000FF8000808B0000FFA500FFFF967DFF00008B8B228B22FF00FFFF6666FFC864000000000000000000000000")),
+    "K8850 RGB matches entire captured layer 1 packet");
+Check(K8850Protocol.Lighting(3,0,capturedRgb)[3] == 2, "RGB zero-based layer on wire");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Lighting(4,0,capturedRgb), "Unsupported RGB layer");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Lighting(1,6,capturedRgb), "Invalid RGB mode");
+K8850Reject<ArgumentException>(() => K8850Protocol.Lighting(1,0,new byte[47]), "Invalid RGB payload length");
+Console.WriteLine("K8850 captured RGB packet tests passed.");

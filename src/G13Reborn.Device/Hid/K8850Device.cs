@@ -114,6 +114,31 @@ public static class K8850Device
         return new(identity, assignments.AsReadOnly());
     }
 
+    public static async Task UploadLightingAsync(Interface device, int layer, int mode, byte[] rgb,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        // Only the two mode values present in the user's capture are enabled for now.
+        if (mode is < 0 or > 1) throw new NotSupportedException("Only captured LED modes 0 and 1 are enabled.");
+        var data = K8850Protocol.Lighting(layer, mode, rgb);
+        var current = DescribeInterfaces().SingleOrDefault(x =>
+            x.Path.Equals(device.Path, StringComparison.OrdinalIgnoreCase) &&
+            x.Path.Contains("vid_514c&pid_8850&mi_00", StringComparison.OrdinalIgnoreCase) &&
+            x.UsagePage == 0xff00 && x.Usage == 1 && x.Version == 0x0100 &&
+            x.InputLength == 65 && x.OutputLength == 65 && x.FeatureLength == 0)
+            ?? throw new NotSupportedException("Lighting requires the captured K8850 vendor interface (revision 0100).");
+        var finish = new byte[65];
+        K8850Protocol.Finish().CopyTo(finish, 0);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var handle = NativeHid.OpenK8850Output(current.Path);
+        using var stream = new FileStream(handle, FileAccess.Write, 1, isAsync: true);
+        // The vendor sent all three layers then finish; selected-layer-only
+        // operation is intentionally experimental and never writes assignments.
+        await stream.WriteAsync(data.AsMemory(), timeout.Token).ConfigureAwait(false);
+        await stream.WriteAsync(finish.AsMemory(), timeout.Token).ConfigureAwait(false);
+    }
+
     public static async Task UploadAsync(Interface device, byte[] binding,
         CancellationToken cancellationToken = default)
     {

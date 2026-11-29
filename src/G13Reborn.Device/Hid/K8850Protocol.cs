@@ -43,7 +43,8 @@ public static class K8850Protocol
     public const int MaxDelayMilliseconds = 6000;
 
     // Experimental timing fields reported for the matching 4x4/3-knob dialect
-    // in ch57x-keyboard-tool issue #153. Exact timing behavior needs hardware testing.
+    // in ch57x-keyboard-tool issue #153. User observed delay before the key on
+    // the 16-key/3-knob unit. Exact duration and modifier timing are not calibrated.
     public static byte[] TimedKeyboard(int slot, int layer, byte[] tokens, int[] delays)
     {
         ArgumentNullException.ThrowIfNull(delays);

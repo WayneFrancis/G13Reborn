@@ -23,17 +23,75 @@ internal sealed class K8850Profiles
     private static string FilePath => Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "G13Reborn", "k8850-profiles.json");
 
-    public static K8850Profiles Load() => File.Exists(FilePath)
-        ? JsonSerializer.Deserialize<K8850Profiles>(File.ReadAllText(FilePath))
-            ?? throw new InvalidDataException("Invalid K8850 profile file.")
-        : new();
+    public static K8850Profiles Load() => LoadFrom(FilePath);
 
-    public void Save()
+    internal static K8850Profiles LoadFrom(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var temp = FilePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(temp, FilePath, true);
+        if (!File.Exists(path)) return new();
+        try
+        {
+            var store = JsonSerializer.Deserialize<K8850Profiles>(File.ReadAllText(path))
+                ?? throw new InvalidDataException("Invalid K8850 profile file.");
+            store.ValidateStructure();
+            return store;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            throw new InvalidDataException($"Cannot load '{path}'. The original file was not changed. " +
+                $"Check the file or its previous-save backup '{path}.bak'. " + ex.Message, ex);
+        }
+    }
+
+    private void ValidateStructure()
+    {
+        if (Profiles == null || Profiles.Count == 0 || LastSent == null)
+            throw new InvalidDataException("Profiles or upload history missing.");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in Profiles)
+        {
+            if (profile == null || string.IsNullOrWhiteSpace(profile.Name) || !names.Add(profile.Name) ||
+                profile.Bindings == null || profile.Labels == null || profile.LayerNames == null ||
+                profile.Bindings.Values.Any(v => v == null) || profile.Labels.Values.Any(v => v == null) ||
+                profile.LayerNames.Values.Any(v => v == null))
+                throw new InvalidDataException("Invalid or duplicate profile, or missing assignment data.");
+            foreach (var key in profile.Bindings.Keys.Concat(profile.Labels.Keys))
+                ParseSlot(key);
+        }
+        if (!Profiles.Any(p => p.Name == Active))
+            throw new InvalidDataException("The active profile does not exist.");
+    }
+
+    // Preserve older profiles with layers 4–16 for inspection; uploads reject those layers.
+    // Binding text can be an unfinished local edit and is validated before upload, not at load.
+    internal static (int Layer, int Slot) ParseSlot(string key)
+    {
+        var parts = key.Split(':');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out int layer) ||
+            !int.TryParse(parts[1], out int slot) || layer is < 1 or > 16 || slot is < 1 or > 25 ||
+            key != $"{layer}:{slot}")
+            throw new InvalidDataException($"Invalid layer:slot identifier '{key}'.");
+        return (layer, slot);
+    }
+
+    public void Save() => SaveTo(FilePath);
+
+    internal void SaveTo(string path)
+    {
+        ValidateStructure();
+        path = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            // Atomically replace the previous file and retain one prior version.
+            if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+            else File.Move(temp, path);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 }
 

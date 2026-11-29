@@ -40,6 +40,26 @@ public static class K8850Protocol
         return r;
     }
 
+    public const int MaxDelayMilliseconds = 6000;
+
+    // Experimental timing fields reported for the matching 4x4/3-knob dialect
+    // in ch57x-keyboard-tool issue #153. Exact timing behavior needs hardware testing.
+    public static byte[] TimedKeyboard(int slot, int layer, byte[] tokens, int[] delays)
+    {
+        ArgumentNullException.ThrowIfNull(delays);
+        var report = Keyboard(slot, layer, tokens);
+        if (delays.Length != tokens.Length) throw new ArgumentException("One delay per token is required.");
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            int delay = delays[i];
+            if (delay is < 0 or > MaxDelayMilliseconds || (delay != 0 && tokens[i] is >= 0xf1 and <= 0xf8))
+                throw new ArgumentOutOfRangeException(nameof(delays), "Use 0–6000 ms on non-modifier tokens only.");
+            report[7 + 3*i] = (byte)(delay >> 8);
+            report[8 + 3*i] = (byte)delay;
+        }
+        return report;
+    }
+
     public static byte[] Media(int slot, int layer, ushort usage)
     {
         var r = Header(slot, layer, 2);

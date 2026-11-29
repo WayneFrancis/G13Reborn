@@ -72,8 +72,22 @@ internal static class K8850ReadbackDecoder
                 if (binding == null) return Unsupported($"Unknown consumer usage {usage:X4}.");
                 break;
             case 3:
-                // No mouse readback samples have been physically verified yet.
-                return Unsupported("Mouse readback format not verified; raw backup only.");
+                // Accept only the exact already-supported mouse packet layout.
+                // No physical mouse readback sample has been verified yet.
+                if (report[5] != 1 || count != 4)
+                    return Unsupported("Unexpected mouse header.");
+                try
+                {
+                    var mouse = new K8850MouseAction(report[12], unchecked((sbyte)report[15]),
+                        unchecked((sbyte)report[18]), unchecked((sbyte)report[21]), report[9]);
+                    mouse.Encode(slot, layer);
+                    binding = mouse.Binding;
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    return Unsupported("Unsupported mouse action or modifier.");
+                }
+                break;
             default:
                 return Unsupported($"Unknown binding type {report[4]}.");
         }
@@ -82,10 +96,12 @@ internal static class K8850ReadbackDecoder
         // keyboard/media flag. Do not silently discard unfamiliar data.
         var encoded = K8850Binding.Encode(slot, layer, binding);
         for (int i = 0; i < encoded.Length; i++)
-            if (i != 1 && i != 5 && encoded[i] != report[i])
+            if (i != 1 && (i != 5 || report[4] == 3) && encoded[i] != report[i])
                 return Unsupported($"Unrecognized data at byte {i}; raw backup only.");
         if (report[64] != 0) return Unsupported("Unrecognized final report byte.");
-        return new(layer, slot, binding, report[5] == 1
+        return new(layer, slot, binding, report[4] == 3
+            ? "Mouse payload decoded; physical readback verification pending."
+            : report[5] == 1
             ? "Assignment decoded; flag 1 not understood and not preserved by uploads."
             : "Assignment decoded.");
     }

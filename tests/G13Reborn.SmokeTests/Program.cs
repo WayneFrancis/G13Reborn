@@ -1796,3 +1796,30 @@ Check(K8850ReadbackProtocol.ValidateAssignment(readAssignment,1) == 1, "K8850 ca
 K8850Reject<InvalidDataException>(() => K8850ReadbackProtocol.ValidateAssignment(readAssignment,2), "Reject wrong readback layer");
 K8850Reject<ArgumentOutOfRangeException>(() => K8850ReadbackProtocol.RequestLayer(4), "Reject unsupported layer query");
 Console.WriteLine("K8850 captured readback protocol tests passed.");
+
+byte[] AsReadback(byte[] packet, byte flag = 0)
+{
+    var result = new byte[65];
+    packet.CopyTo(result, 0);
+    result[1] = 0xfa;
+    result[5] = flag;
+    return result;
+}
+foreach (string binding in new[] { "F13", "A,D,B,B,B,B,E", "Ctrl+F13", "Alt+International 1",
+    "Volume Down", "Volume Up", "Calculator", "N", "Z", "M", "hex: 2D" })
+{
+    var raw = AsReadback(K8850Binding.Encode(1, 1, binding));
+    var decoded = K8850ReadbackDecoder.Decode(raw);
+    Check(decoded.Binding != null && K8850ReadbackDecoder.Equivalent(decoded, binding),
+        "K8850 readback payload round trip: " + binding);
+    raw[5] = 1;
+    var flagged = K8850ReadbackDecoder.Decode(raw);
+    Check(flagged.Binding != null && flagged.Note.Contains("flag 1"), "K8850 unknown flag disclosed");
+}
+var timedReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
+timedReadback[8] = 50;
+Check(K8850ReadbackDecoder.Decode(timedReadback).Binding == null, "K8850 timing not silently discarded");
+var unknownReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
+unknownReadback[63] = 1;
+Check(K8850ReadbackDecoder.Decode(unknownReadback).Binding == null, "K8850 unknown tail not silently discarded");
+Console.WriteLine("K8850 readback decoder tests passed.");

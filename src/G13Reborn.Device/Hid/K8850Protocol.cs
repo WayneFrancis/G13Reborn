@@ -82,6 +82,21 @@ public static class K8850Protocol
         return r;
     }
 
+    // Observed on revision 0100, 65-byte vendor reports. Lighting layer is zero-based
+    // on wire, unlike assignment reports. User's red/blue changes identify the first
+    // two RGB triplets at offsets 5 and 8. Modes 0 and 1 were captured.
+    public static byte[] Lighting(int layer, int mode, byte[] rgb)
+    {
+        ArgumentNullException.ThrowIfNull(rgb);
+        if (layer is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(layer));
+        if (mode is < 0 or > 5) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (rgb.Length != 48) throw new ArgumentException("Exactly 16 RGB triplets are required.", nameof(rgb));
+        var r = new byte[65];
+        r[0] = 3; r[1] = 0xfe; r[2] = 0xb0; r[3] = (byte)(layer - 1); r[4] = (byte)mode;
+        rgb.CopyTo(r, 5);
+        return r;
+    }
+
     public static byte[] Finish()
     {
         var r = new byte[ReportLength];

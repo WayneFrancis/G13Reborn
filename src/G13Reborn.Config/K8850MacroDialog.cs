@@ -20,7 +20,7 @@ internal static class K8850MacroDialog
             AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false,
             MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
-        foreach (string column in new[] { "Step", "Keyboard shortcut", "Hardware tokens" })
+        foreach (string column in new[] { "Step", "Keyboard shortcut", "Hardware tokens", "Delay (ms)" })
             grid.Columns.Add(column, column);
         foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
         grid.Columns[0].FillWeight = 22;
@@ -28,7 +28,7 @@ internal static class K8850MacroDialog
 
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 120, Padding = new Padding(8),
             FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        header.Controls.Add(new Label { AutoSize = true, Text = "Choose a key and modifiers, then add, insert or replace a step." });
+        header.Controls.Add(new Label { AutoSize = true, Text = "Choose a shortcut and optional experimental delay, then add, insert or replace." });
         var editor = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var key = new ComboBox { Width = 205, DropDownStyle = ComboBoxStyle.DropDown };
         key.Items.AddRange(availableKeys.Where(k => !k.Contains('+') && !k.Contains(','))
@@ -37,6 +37,9 @@ internal static class K8850MacroDialog
         editor.Controls.Add(key);
         var capture = new Button { Text = "Capture shortcut...", AutoSize = true };
         editor.Controls.Add(capture);
+        var delay = new NumericUpDown { Minimum = 0, Maximum = G13Reborn.Device.Hid.K8850Protocol.MaxDelayMilliseconds, Width = 85, Increment = 10 };
+        editor.Controls.Add(new Label { Text = "Delay (ms):", AutoSize = true, Margin = new Padding(8, 6, 2, 0) });
+        editor.Controls.Add(delay);
         header.Controls.Add(editor);
         var modifiers = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var checks = new[] { "Ctrl", "Shift", "Alt", "Win", "RCtrl", "RShift", "RAlt", "RWin" }
@@ -58,11 +61,13 @@ internal static class K8850MacroDialog
             return button;
         }
         int Selected() => grid.SelectedRows.Count == 1 ? grid.SelectedRows[0].Index : -1;
-        string Step() => string.Join("+", checks.Where(c => c.Checked).Select(c => c.Text).Append(key.Text.Trim()));
+        string Step() => K8850Binding.WithTiming(string.Join("+", checks.Where(c => c.Checked).Select(c => c.Text).Append(key.Text.Trim())), (int)delay.Value);
         bool refreshing = false;
         void ShowStep(string step)
         {
-            var parts = step.Split('+', StringSplitOptions.TrimEntries);
+            var (shortcut, milliseconds) = K8850Binding.SplitTiming(step);
+            delay.Value = milliseconds;
+            var parts = shortcut.Split('+', StringSplitOptions.TrimEntries);
             foreach (var check in checks)
                 check.Checked = parts.Take(parts.Length - 1).Contains(check.Text, StringComparer.OrdinalIgnoreCase);
             key.Text = parts[^1];
@@ -75,7 +80,10 @@ internal static class K8850MacroDialog
             {
                 grid.Rows.Clear();
                 for (int i = 0; i < sequence.Steps.Count; i++)
-                    grid.Rows.Add(i + 1, sequence.Steps[i], K8850MacroSequence.CountStep(sequence.Steps[i]));
+                {
+                    var (shortcut, milliseconds) = K8850Binding.SplitTiming(sequence.Steps[i]);
+                    grid.Rows.Add(i + 1, shortcut, K8850MacroSequence.CountStep(sequence.Steps[i]), milliseconds);
+                }
                 grid.ClearSelection();
                 if (index >= 0 && index < grid.Rows.Count)
                 {
@@ -83,7 +91,7 @@ internal static class K8850MacroDialog
                     grid.Rows[index].Selected = true;
                     ShowStep(sequence.Steps[index]);
                 }
-                budget.Text = $"Hardware tokens: {sequence.TokenCount} / {K8850MacroSequence.MaxTokens} — modifiers consume one token each.";
+                budget.Text = $"Hardware tokens: {sequence.TokenCount} / {K8850MacroSequence.MaxTokens} — modifiers consume one token each; timing is experimental.";
                 if (apply != null) apply.Enabled = sequence.Steps.Count > 0;
             }
             finally { refreshing = false; }
@@ -126,7 +134,7 @@ internal static class K8850MacroDialog
                 string chord = (e.Control ? "Ctrl+" : "") + (e.Shift ? "Shift+" : "") + (e.Alt ? "Alt+" : "") + capturedKey;
                 try { K8850MacroSequence.CountStep(chord); }
                 catch (Exception ex) { MessageBox.Show(window, ex.Message); return; }
-                ShowStep(chord);
+                ShowStep(K8850Binding.WithTiming(chord, (int)delay.Value));
                 window.DialogResult = DialogResult.OK;
             };
             window.ShowDialog(dialog);

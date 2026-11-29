@@ -1818,7 +1818,7 @@ foreach (string binding in new[] { "F13", "A,D,B,B,B,B,E", "Ctrl+F13", "Alt+Inte
 }
 var timedReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
 timedReadback[8] = 50;
-Check(K8850ReadbackDecoder.Decode(timedReadback).Binding == null, "K8850 timing not silently discarded");
+Check(K8850ReadbackDecoder.Decode(timedReadback).Binding == "A@50", "K8850 supported timing preserved");
 var unknownReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
 unknownReadback[63] = 1;
 Check(K8850ReadbackDecoder.Decode(unknownReadback).Binding == null, "K8850 unknown tail not silently discarded");
@@ -1843,3 +1843,27 @@ Check(K8850ReadbackDecoder.Decode(unknownMouseTail).Binding == null, "K8850 unkn
 Check(!K8850ReadbackDecoder.Equivalent(K8850ReadbackDecoder.Decode(
     AsReadback(K8850Binding.Encode(4, 2, "Wheel Up"), 1)), "Wheel Down"), "K8850 changed mouse binding detected");
 Console.WriteLine("K8850 mouse readback decoder tests passed.");
+
+var timedMacroPacket = K8850Binding.Encode(1, 1, "A@500,Ctrl+B@1000,Enter");
+K8850Packet(timedMacroPacket, (0,3),(1,0xfd),(2,1),(3,1),(4,1),(6,4),
+    (7,1),(8,0xf4),(9,4),(10,0),(11,0),(12,0xf1),(13,3),(14,0xe8),(15,5),(18,0x28));
+Check(K8850Binding.Encode(1,1,"A@0,Ctrl+B@0").SequenceEqual(K8850Binding.Encode(1,1,"A,Ctrl+B")),
+    "Zero delay preserves legacy encoding");
+var decodedTimed = K8850ReadbackDecoder.Decode(AsReadback(timedMacroPacket));
+Check(decodedTimed.Binding == "A@500,Ctrl+B@1000,Enter" &&
+    K8850ReadbackDecoder.Equivalent(decodedTimed, decodedTimed.Binding), "Timed macro readback round trip");
+var timedSequence = K8850MacroSequence.Parse("A@500,Ctrl+B@1000,Enter");
+timedSequence.Move(0, 2);
+Check(timedSequence.TokenCount == 4 && timedSequence.Binding == "Ctrl+B@1000,Enter,A@500", "Timing moves with step");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A@6001"), "Excessive delay rejected");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A@-1"), "Negative delay rejected");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A@50@100"), "Malformed delay rejected");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.TimedKeyboard(1,1,new byte[]{0xf1,4},new int[]{1,0}),
+    "Modifier delay rejected");
+var badTimed = AsReadback(timedMacroPacket);
+badTimed[7] = 0xff;
+Check(K8850ReadbackDecoder.Decode(badTimed).Binding == null, "Unbounded readback delay rejected");
+badTimed = AsReadback(timedMacroPacket);
+badTimed[11] = 1;
+Check(K8850ReadbackDecoder.Decode(badTimed).Binding == null, "Unknown modifier timing rejected");
+Console.WriteLine("K8850 experimental timing tests passed.");

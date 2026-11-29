@@ -1775,3 +1775,24 @@ K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"Mouse: Ctrl+Alt+Left
 K8850Reject<ArgumentException>(() => K8850Binding.Encode(1,1,"Mouse: Move 0 0"), "Zero movement rejected");
 K8850Reject<ArgumentException>(() => K8850Binding.Encode(1,1,"Mouse: Wheel 0"), "Zero scroll rejected");
 Console.WriteLine("K8850 expanded multimedia and mouse action tests passed.");
+
+var readInit = K8850ReadbackProtocol.Initialize();
+Check(readInit.Length == 65 && readInit.Take(4).SequenceEqual(new byte[] {3,0xfb,0xfb,0xfb}) &&
+    readInit.Skip(4).All(x => x == 0), "K8850 readback initialization zero padding");
+for (int readLayer = 1; readLayer <= 3; readLayer++)
+{
+    var query = K8850ReadbackProtocol.RequestLayer(readLayer);
+    Check(query.Length == 65 && query.Take(5).SequenceEqual(new byte[] {3,0xfa,0x19,0,(byte)readLayer}) &&
+        query.Skip(5).All(x => x == 0), "K8850 captured layer query");
+}
+var readIdentity = new byte[65];
+new byte[] {3,0xfb,0x10,3,0x0a}.CopyTo(readIdentity,0);
+Check(K8850ReadbackProtocol.IsExpectedIdentity(readIdentity), "K8850 captured identity");
+readIdentity[2] = 12;
+Check(!K8850ReadbackProtocol.IsExpectedIdentity(readIdentity), "K8850 rejects other identity");
+var readAssignment = new byte[65];
+new byte[] {3,0xfa,1,1,1,0,1,0,0,0x68}.CopyTo(readAssignment,0);
+Check(K8850ReadbackProtocol.ValidateAssignment(readAssignment,1) == 1, "K8850 captured F13 response");
+K8850Reject<InvalidDataException>(() => K8850ReadbackProtocol.ValidateAssignment(readAssignment,2), "Reject wrong readback layer");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850ReadbackProtocol.RequestLayer(4), "Reject unsupported layer query");
+Console.WriteLine("K8850 captured readback protocol tests passed.");

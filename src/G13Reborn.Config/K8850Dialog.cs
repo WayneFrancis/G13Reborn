@@ -894,14 +894,14 @@ internal sealed class K8850Dialog : Form
             throw new InvalidDataException("Profile name or bindings missing.");
         foreach (var entry in profile.Bindings)
         {
-            var parts = entry.Key.Split(':');
-            if (parts.Length != 2) throw new FormatException("Invalid layer:slot identifier.");
-            int layer = int.Parse(parts[0]), slot = int.Parse(parts[1]);
-            if (entry.Key != $"{layer}:{slot}") throw new FormatException("Noncanonical layer:slot identifier.");
+            var (layer, slot) = K8850Profiles.ParseSlot(entry.Key);
             K8850Binding.Encode(slot, layer, entry.Value);
         }
         profile.LayerNames ??= new();
         profile.Labels ??= new();
+        foreach (var key in profile.Labels.Keys) K8850Profiles.ParseSlot(key);
+        if (profile.Labels.Values.Any(v => v == null) || profile.LayerNames.Values.Any(v => v == null))
+            throw new InvalidDataException("Profile contains null labels.");
         string original = profile.Name.Trim();
         profile.Name = original;
         for (int i = 2; _store.Profiles.Any(p => p.Name.Equals(profile.Name, StringComparison.OrdinalIgnoreCase)); i++)
@@ -924,9 +924,7 @@ internal sealed class K8850Dialog : Form
         {
             try
             {
-                var parts = entry.Key.Split(':');
-                if (parts.Length != 2) throw new FormatException("Invalid layer:slot identifier.");
-                int layer = int.Parse(parts[0]), slot = int.Parse(parts[1]);
+                var (layer, slot) = K8850Profiles.ParseSlot(entry.Key);
                 var report = K8850Binding.Encode(slot, layer, entry.Value);
                 string label = $"Layer {layer}, slot {slot}: {entry.Value}";
                 if (layer > 3) issues.Add("Unsupported hardware layer: " + label);
@@ -1417,15 +1415,18 @@ internal sealed class K8850Dialog : Form
     private async Task UploadAsync(int mode)
     {
         if (_busy || _devices.SelectedItem is not Choice choice) return;
+        int completed = 0, total = 0;
+        string? attempted = null;
         try
         {
             var entries = _profile.Bindings.Where(x => mode == 0 ? x.Key == BindingKey :
                 mode == 1 ? Changed(x.Key, x.Value) : true).ToArray();
             var reports = entries.Select(x => {
-                var parts = x.Key.Split(':');
-                return K8850Binding.Encode(int.Parse(parts[1]), int.Parse(parts[0]), x.Value);
+                var (layer, slot) = K8850Profiles.ParseSlot(x.Key);
+                return K8850Binding.Encode(slot, layer, x.Value);
             }).ToArray();
-            if (reports.Length == 0) return;
+            total = reports.Length;
+            if (total == 0) return;
             if (reports.Any(r => r[3] > 3))
                 throw new InvalidOperationException("Profile contains unsupported layers above 3. No bindings were written.");
             string layerWarning = reports.Any(r => r[3] != 1)
@@ -1437,11 +1438,17 @@ internal sealed class K8850Dialog : Form
             for (int i = 0; i < reports.Length; i++)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                _lastRead.Remove(SentKey(entries[i].Key));
-                _store.LastSent.Remove(SentKey(entries[i].Key));
+                attempted = entries[i].Key;
+                _status.Text = $"Uploading {i + 1}/{total}: {attempted}...";
+                _lastRead.Remove(SentKey(attempted));
+                // Persist invalidation before sending so a failed write cannot leave
+                // a previously saved value falsely marked as sent after restart.
+                if (_store.LastSent.Remove(SentKey(attempted))) Save();
                 await K8850Device.UploadAsync(choice.Device, reports[i], timeout.Token);
-                _store.LastSent[SentKey(entries[i].Key)] = entries[i].Value;
+                completed++;
+                _store.LastSent[SentKey(attempted)] = entries[i].Value;
                 Save();
+                attempted = null;
             }
             _status.Text = $"Sent {reports.Length} binding(s). Use Read from device to verify.";
             if (_store.VerifyK8850Uploads)
@@ -1467,7 +1474,13 @@ internal sealed class K8850Dialog : Form
                 }
             }
         }
-        catch (Exception ex) { _status.Text = "Upload not confirmed: " + ex.Message; }
+        catch (Exception ex)
+        {
+            _status.Text = completed == 0 && attempted == null
+                ? "Upload did not start: " + ex.Message
+                : $"Completed {completed}/{total} USB writes; {(attempted == null ? "" : $"last attempted slot {attempted}. ")}" +
+                    "Hardware state may differ. Read from device before retrying. " + ex.Message;
+        }
         finally
         {
             _busy = false;

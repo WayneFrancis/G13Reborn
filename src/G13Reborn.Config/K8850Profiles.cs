@@ -60,9 +60,11 @@ internal static class K8850Binding
         if (K8850MouseAction.TryParse(s, out var mouse))
             return mouse.Encode(slot, layer);
         var tokens = new List<byte>();
+        var delays = new List<int>();
         foreach (var chord in s.Split(','))
         {
-            var parts = chord.Split('+', StringSplitOptions.TrimEntries);
+            var (shortcut, delay) = SplitTiming(chord);
+            var parts = shortcut.Split('+', StringSplitOptions.TrimEntries);
             for (int i = 0; i < parts.Length; i++)
             {
                 var p = parts[i].ToUpperInvariant();
@@ -72,12 +74,27 @@ internal static class K8850Binding
                 {
                     if (modifier == 0) throw new FormatException("Only modifiers may precede the final key.");
                     tokens.Add(modifier);
+                    delays.Add(0);
                 }
-                else tokens.Add(Key(p));
+                else { tokens.Add(Key(p)); delays.Add(delay); }
             }
         }
-        return K8850Protocol.Keyboard(slot, layer, tokens.ToArray());
+        return K8850Protocol.TimedKeyboard(slot, layer, tokens.ToArray(), delays.ToArray());
     }
+
+    internal static (string Shortcut, int Delay) SplitTiming(string step)
+    {
+        var parts = step.Split('@', StringSplitOptions.TrimEntries);
+        if (parts.Length == 1) return (parts[0], 0);
+        if (parts.Length != 2 || !int.TryParse(parts[1], System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int delay) ||
+            delay < 0 || delay > K8850Protocol.MaxDelayMilliseconds || parts[0].Length == 0)
+            throw new FormatException("Use shortcut@milliseconds (0–6000).");
+        return (parts[0], delay);
+    }
+
+    internal static string WithTiming(string shortcut, int delay) =>
+        delay == 0 ? shortcut : FormattableString.Invariant($"{shortcut}@{delay}");
 
     private static byte Key(string p)
     {

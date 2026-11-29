@@ -14,13 +14,13 @@ internal static class K8850MacroDialog
             sequence = new();
         }
 
-        using var dialog = new Form { Text = "Edit hardware keyboard macro", Size = new Size(760, 565),
+        using var dialog = new Form { Text = "Edit hardware keyboard macro", Size = new Size(850, 565),
             MinimumSize = new Size(650, 460), StartPosition = FormStartPosition.CenterParent };
         var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
             AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false,
             MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
-        foreach (string column in new[] { "Step", "Keyboard shortcut", "Hardware tokens", "Delay (ms)" })
+        foreach (string column in new[] { "Step", "Keyboard shortcut", "Hardware tokens", "Delay before key (ms)" })
             grid.Columns.Add(column, column);
         foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
         grid.Columns[0].FillWeight = 22;
@@ -28,7 +28,7 @@ internal static class K8850MacroDialog
 
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 120, Padding = new Padding(8),
             FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        header.Controls.Add(new Label { AutoSize = true, Text = "Choose a shortcut and optional experimental delay, then add, insert or replace." });
+        header.Controls.Add(new Label { AutoSize = true, Text = "Choose a shortcut and optional delay before its key, then add, insert or replace." });
         var editor = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var key = new ComboBox { Width = 205, DropDownStyle = ComboBoxStyle.DropDown };
         key.Items.AddRange(availableKeys.Where(k => !k.Contains('+') && !k.Contains(','))
@@ -38,7 +38,7 @@ internal static class K8850MacroDialog
         var capture = new Button { Text = "Capture shortcut...", AutoSize = true };
         editor.Controls.Add(capture);
         var delay = new NumericUpDown { Minimum = 0, Maximum = G13Reborn.Device.Hid.K8850Protocol.MaxDelayMilliseconds, Width = 85, Increment = 10 };
-        editor.Controls.Add(new Label { Text = "Delay (ms):", AutoSize = true, Margin = new Padding(8, 6, 2, 0) });
+        editor.Controls.Add(new Label { Text = "Delay before key (ms):", AutoSize = true, Margin = new Padding(8, 6, 2, 0) });
         editor.Controls.Add(delay);
         header.Controls.Add(editor);
         var modifiers = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
@@ -91,7 +91,7 @@ internal static class K8850MacroDialog
                     grid.Rows[index].Selected = true;
                     ShowStep(sequence.Steps[index]);
                 }
-                budget.Text = $"Hardware tokens: {sequence.TokenCount} / {K8850MacroSequence.MaxTokens} — modifiers consume one token each; timing is experimental.";
+                budget.Text = $"Hardware tokens: {sequence.TokenCount} / {K8850MacroSequence.MaxTokens} — modifiers consume one token each; delay-before-key observed on K8850; exact timing not calibrated.";
                 if (apply != null) apply.Enabled = sequence.Steps.Count > 0;
             }
             finally { refreshing = false; }

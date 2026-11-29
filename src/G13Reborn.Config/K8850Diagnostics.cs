@@ -13,12 +13,13 @@ internal static class K8850Diagnostics
         var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 45 };
         var scan = new Button { Text = "Inspect HID interfaces", AutoSize = true };
         var listen = new Button { Text = "Listen for 15 seconds", AutoSize = true, Enabled = device != null };
+        var read = new Button { Text = "Read all 3 layers (experimental)", AutoSize = true, Enabled = device != null };
         var stop = new Button { Text = "Stop", AutoSize = true, Enabled = false };
         var save = new Button { Text = "Save log...", AutoSize = true };
         var close = new Button { Text = "Close", AutoSize = true };
-        footer.Controls.AddRange(new Control[] { scan, listen, stop, save, close });
+        footer.Controls.AddRange(new Control[] { scan, listen, read, stop, save, close });
         var hint = new Label { Dock = DockStyle.Top, Height = 58, Text =
-            "Read-only metadata and passive vendor-interface reports. No commands are sent. " +
+            "Metadata, passive listening and explicit configuration queries. Readback sends only initialization and captured layer requests, not assignment writes. " +
             "A silent device does not prove readback is unsupported. Logs may contain device instance identifiers or stored shortcuts; review before sharing." };
         dialog.Controls.Add(output);
         dialog.Controls.Add(footer);
@@ -47,7 +48,7 @@ internal static class K8850Diagnostics
             if (device == null || active != null) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             active = timeout;
-            listen.Enabled = scan.Enabled = false;
+            listen.Enabled = scan.Enabled = read.Enabled = false;
             stop.Enabled = true;
             int received = 0;
             var reports = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -66,7 +67,34 @@ internal static class K8850Diagnostics
                 while (reports.TryDequeue(out var line)) { Log(line); received++; }
                 Log($"Received {received} report(s). No configuration commands sent.");
                 active = null;
-                listen.Enabled = scan.Enabled = true;
+                listen.Enabled = scan.Enabled = read.Enabled = true;
+                stop.Enabled = false;
+            }
+        };
+        read.Click += async (_, _) =>
+        {
+            if (device == null || active != null) return;
+            if (MessageBox.Show(dialog, "Close the manufacturer's utility first. Send the captured initialization and three read requests with zero-filled padding? No assignments will be written.",
+                "Experimental readback", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            using var cancel = new CancellationTokenSource();
+            active = cancel;
+            read.Enabled = listen.Enabled = scan.Enabled = false;
+            stop.Enabled = true;
+            Log("=== Active configuration readback ===");
+            try
+            {
+                var snapshot = await K8850Device.ReadConfigurationAsync(device, cancel.Token);
+                Log("Identity: " + Convert.ToHexString(snapshot.Identity));
+                foreach (var report in snapshot.Assignments.OrderBy(r => r[3]).ThenBy(r => r[2]))
+                    Log($"Layer {report[3]}, slot {report[2]:00}, type {report[4]}, flag {report[5]}, count {report[6]}: {Convert.ToHexString(report)}");
+                Log($"Complete: {snapshot.Assignments.Count} assignments read. No profile changes or binding writes.");
+            }
+            catch (OperationCanceledException) { Log("Readback cancelled or timed out. No profile changes."); }
+            catch (Exception ex) { Log("Readback error: " + ex.Message); }
+            finally
+            {
+                active = null;
+                read.Enabled = listen.Enabled = scan.Enabled = true;
                 stop.Enabled = false;
             }
         };

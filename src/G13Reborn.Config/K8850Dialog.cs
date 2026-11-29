@@ -173,6 +173,9 @@ internal sealed class K8850Dialog : Form
         readMenu.Click += async (_, _) => await ReadDeviceProfileAsync();
         deviceMenu.DropDownItems.Add(readMenu);
         deviceMenu.DropDownItems.Add(_upload);
+        var modifiedMenu = new ToolStripMenuItem("Upload changes...");
+        modifiedMenu.Click += async (_, _) => await UploadAsync(1);
+        deviceMenu.DropDownItems.Add(modifiedMenu);
         deviceMenu.DropDownItems.Add(_all);
         var verify = new ToolStripMenuItem("Verify after upload") { CheckOnClick = true, Checked = _store.VerifyK8850Uploads };
         verify.CheckedChanged += (_, _) => _store.VerifyK8850Uploads = verify.Checked;
@@ -182,7 +185,10 @@ internal sealed class K8850Dialog : Form
         deviceMenu.DropDownItems.Add(advanced);
         Add(advanced, "Readback diagnostics...", () => K8850Diagnostics.Show(this, (_devices.SelectedItem as Choice)?.Device));
         Add(advanced, "RGB lighting (experimental)...", () => K8850LightingDialog.Show(this, (_devices.SelectedItem as Choice)?.Device, (int)_layer.Value));
-        deviceMenu.DropDownOpening += (_, _) => readMenu.Enabled = _readDevice.Enabled;
+        deviceMenu.DropDownOpening += (_, _) => {
+            readMenu.Enabled = _readDevice.Enabled;
+            modifiedMenu.Enabled = _modified.Enabled;
+        };
         Add(helpMenu, "Layer help / test...", ShowLayerHelp);
 
         var profiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
@@ -194,7 +200,7 @@ internal sealed class K8850Dialog : Form
         selection.Controls.AddRange(new Control[] { new Label { Text = "Editing layer", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _layer, _layerName });
         root.Controls.Add(selection);
-        root.Controls.Add(new Label { Text = "Select a key or encoder action to edit. Drag to swap; Ctrl+drag to copy.", AutoSize = true });
+        root.Controls.Add(new Label { Text = "Select to edit, right-click for actions, drag to swap or Ctrl+drag to copy.", AutoSize = true });
         var layout = new TableLayoutPanel { ColumnCount = 7, RowCount = 4, AutoSize = true };
         for (int i = 1; i <= 16; i++)
         {
@@ -214,6 +220,41 @@ internal sealed class K8850Dialog : Form
             layout.Controls.Add(button, 4+a, n);
         }
         root.Controls.Add(layout);
+        // Select the clicked slot before resolving the context commands.
+        var slotMenu = new ContextMenuStrip { ShowItemToolTips = true };
+        var contextCopy = new ToolStripMenuItem("Copy assignment");
+        var contextPaste = new ToolStripMenuItem("Paste assignment");
+        var contextSwap = new ToolStripMenuItem("Swap with copied slot");
+        var contextMacro = new ToolStripMenuItem("Edit macro sequence...");
+        var contextMouse = new ToolStripMenuItem("Configure mouse action...");
+        var contextForget = new ToolStripMenuItem("Forget local assignment");
+        var contextUpload = new ToolStripMenuItem("Upload selected binding...");
+        contextCopy.Click += (_, _) => _copy.PerformClick();
+        contextPaste.Click += (_, _) => _paste.PerformClick();
+        contextSwap.Click += (_, _) => _swap.PerformClick();
+        contextMacro.Click += (_, _) => { try { EditMacroSequence(); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
+        contextMouse.Click += (_, _) => { try { EditMouseAction(); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
+        contextForget.Click += (_, _) => {
+            EditLocal("Forget assignment", () => SetLocalAssignment(_profile, BindingKey, null, null)); ShowBinding();
+        };
+        contextUpload.Click += async (_, _) => await UploadAsync(0);
+        slotMenu.Items.AddRange(new ToolStripItem[] { contextCopy, contextPaste, contextSwap, new ToolStripSeparator(),
+            contextMacro, contextMouse, contextForget, new ToolStripSeparator(), contextUpload });
+        foreach (var (slot, button) in _buttons)
+        {
+            button.Tag = slot;
+            button.ContextMenuStrip = slotMenu;
+        }
+        slotMenu.Opening += (_, e) => {
+            if (_busy || slotMenu.SourceControl is not Button { Tag: int slot }) { e.Cancel = true; return; }
+            _slot.Value = slot;
+            contextCopy.Enabled = _copy.Enabled;
+            contextPaste.Enabled = _paste.Enabled;
+            contextSwap.Enabled = _swap.Enabled;
+            contextForget.Enabled = _profile.Bindings.ContainsKey(BindingKey) || _profile.Labels.ContainsKey(BindingKey);
+            contextUpload.Enabled = _upload.Enabled;
+        };
+        Disposed += (_, _) => slotMenu.Dispose();
         var selectedRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         selectedRow.Controls.AddRange(new Control[] { _selectedSlot, new Label { Text = "Slot", AutoSize = true }, _slot,
             new Label { Text = "Action label", AutoSize = true }, _actionLabel });
@@ -296,8 +337,19 @@ internal sealed class K8850Dialog : Form
         var footer = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1, RowCount = 2, Padding = new Padding(12, 4, 12, 6) };
         var uploads = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
-        var uploadOptions = new Button { Text = "More upload options...", AutoSize = true };
-        uploadOptions.Click += (_, _) => deviceMenu.ShowDropDown();
+        var uploadOptions = new Button { Text = "More uploads ▾", AutoSize = true };
+        var uploadMenu = new ContextMenuStrip();
+        var selectedUpload = new ToolStripMenuItem("Upload selected binding...");
+        var allUpload = new ToolStripMenuItem("Upload entire profile...");
+        selectedUpload.Click += async (_, _) => await UploadAsync(0);
+        allUpload.Click += async (_, _) => await UploadAsync(2);
+        uploadMenu.Items.AddRange(new ToolStripItem[] { selectedUpload, allUpload });
+        uploadMenu.Opening += (_, _) => {
+            selectedUpload.Enabled = _upload.Enabled;
+            allUpload.Enabled = _all.Enabled;
+        };
+        uploadOptions.Click += (_, _) => uploadMenu.Show(uploadOptions, new Point(0, uploadOptions.Height));
+        Disposed += (_, _) => uploadMenu.Dispose();
         uploads.Controls.AddRange(new Control[] { _readDevice, _modified, uploadOptions });
         _readDevice.Click += async (_, _) => await ReadDeviceProfileAsync();
         footer.Controls.Add(uploads, 0, 0);
@@ -1218,7 +1270,7 @@ internal sealed class K8850Dialog : Form
     private void RefreshLabels()
     {
         int selected = (int)_slot.Value;
-        _selectedSlot.Text = selected <= 16 ? $"K{selected}" : $"R{(selected-17)/3+1} {new[] { "CCW", "Press", "CW" }[(selected-17)%3]}";
+        _selectedSlot.Text = selected <= 16 ? $"Editing K{selected}" : $"Editing R{(selected-17)/3+1} {new[] { "CCW", "Press", "CW" }[(selected-17)%3]}";
         foreach (var (slot, button) in _buttons)
         {
             button.FlatStyle = FlatStyle.Flat;
@@ -1258,7 +1310,9 @@ internal sealed class K8850Dialog : Form
         bool ready = !_busy && _devices.SelectedItem is Choice c && c.Device.OutputLength is 64 or 65;
         _readDevice.Enabled = ready;
         _upload.Enabled = ready && _profile.Bindings.ContainsKey(BindingKey);
-        _modified.Enabled = ready && _profile.Bindings.Any(x => Changed(x.Key, x.Value));
+        int changes = _profile.Bindings.Count(x => Changed(x.Key, x.Value));
+        _modified.Enabled = ready && changes > 0;
+        _modified.Text = changes > 0 ? $"Upload changes ({changes})..." : "Upload changes...";
         _all.Enabled = ready && _profile.Bindings.Count > 0;
     }
 

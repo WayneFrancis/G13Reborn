@@ -148,6 +148,9 @@ internal sealed class K8850Dialog : Form
         var readDevice = new Button { Text = "Read from device...", AutoSize = true };
         readDevice.Click += async (_, _) => await ReadDeviceProfileAsync();
         devicesRow.Controls.Add(readDevice);
+        var lighting = new Button { Text = "RGB lighting...", AutoSize = true };
+        lighting.Click += (_, _) => K8850LightingDialog.Show(this, (_devices.SelectedItem as Choice)?.Device, (int)_layer.Value);
+        devicesRow.Controls.Add(lighting);
         root.Controls.Add(devicesRow);
         var layout = new TableLayoutPanel { ColumnCount = 7, RowCount = 4, AutoSize = true };
         for (int i = 1; i <= 16; i++)

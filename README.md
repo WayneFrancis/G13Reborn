@@ -2,15 +2,23 @@
 
 A replacement configuration and input-routing application for the Logitech G13 Advanced Gameboard on Windows. Also includes a standalone hardware configuration editor for the K8850 16-key, 3-encoder USB macropad.
 
+## Unified device workspace
+
+The left sidebar lists supported device families, reports the result of the last read-only HID scan, and lets you switch between Logitech G13 and K8850 without closing either editor. **Refresh devices** updates the inventory and available interfaces. The family list is not a count of physical devices; the device-specific selector remains authoritative for selecting a particular HID interface.
+
+G13 forwarding can remain active when viewing K8850; its status remains visible in the sidebar. Select Logitech G13 to access Stop / release. K8850 assignments remain hardware-stored and are never automatically uploaded when switching pages. The K8850 workspace is loaded on first selection, retains local edits and undo history during page switches, and saves on normal application close. Switching away or closing during a K8850 hardware operation is blocked.
+
+Family capabilities are described by a common catalog; firmware-specific validation and protocols remain in the existing device implementations. K8850 RGB is experimental, not a detected physical capability.
+
 ## K8850 USB macropad
 
-The **K8850 Macropad** button in G13Reborn.Config opens a separate editor for the 16-key, three-rotary-encoder CH57x-style macropad. A Logitech G13, vJoy and the virtual HID driver are not required for this editor. The macropad stores assignments in its own firmware and emits ordinary keyboard, mouse and consumer-control reports without G13Reborn running.
+Select **K8850 Macropad** in the device sidebar of G13Reborn.Config to open its editor for the 16-key, three-rotary-encoder CH57x-style macropad. A Logitech G13, vJoy and the virtual HID driver are not required for this editor. The macropad stores assignments in its own firmware and emits ordinary keyboard, mouse and consumer-control reports without G13Reborn running.
 
 **Tested device:** wired USB VID `514C`, PID `8850`, 16 keys, three encoders (counterclockwise, press and clockwise), three physical layers, revision `0100`, vendor interface MI_00, 65-byte input/output reports. Devices sharing these identifiers may have different firmware; compatibility with every variant is not guaranteed.
 
 ### Getting started
 
-1. Connect the macropad and close its original configuration utility. Run the Config app using the commands below, then open **K8850 Macropad**.
+1. Connect the macropad and close its original configuration utility. Run the Config app using the commands below, then select **K8850 Macropad** in the sidebar.
 2. Select the device and click **Read from device...**. On the tested hardware, the editor reads 75 stored assignments across three layers. Review the comparison, optionally save a raw JSON backup, and import decoded assignments as a new local profile. The raw backup is archival, not a hardware restore file.
 3. Choose an **editing layer**, click a key or encoder action, and choose an assignment category. Edit the shortcut and modifiers or open the contextual macro/mouse editor. Right-click a slot for copy, paste, swap and other commands; drag to swap or Ctrl+drag to copy.
 4. Use **Upload changes...** to review and send changed assignments. **More uploads** offers selected-slot and whole-profile uploads. **Device > Verify after upload** is enabled by default and compares the stored payloads with the intended assignments.

@@ -2165,3 +2165,42 @@ Check(conflictsReport.Uncompared.Count == 5 && conflictsReport.G13Comparable == 
     conflictsReport.K8850Comparable == 9, "Skipped invalid, macro, sequence and vJoy outputs counted");
 Check(AssignmentConflicts.Compare(Array.Empty<ConflictAssignment>(), conflictK8850).Overlaps.Count == 0,
     "No invented overlaps when device assignments absent");
+
+
+// Minecraft companion prerequisites: report metadata without assuming one source is authoritative.
+var versionFixture = Path.Combine(Path.GetTempPath(), "G13Reborn-versions-" + Guid.NewGuid().ToString("N"));
+try
+{
+    string gameDir = Path.Combine(versionFixture, ".minecraft");
+    Directory.CreateDirectory(gameDir);
+    string options = Path.Combine(gameDir, "options.txt");
+    File.WriteAllText(options, "key_key.inventory:key.keyboard.e");
+    File.WriteAllText(Path.Combine(gameDir, "minecraftinstance.json"),
+        """{"gameVersion":"1.21.1","baseModLoader":{"name":"neoforge-21.1.200","forgeVersion":"21.1.200"}}""");
+    File.WriteAllText(Path.Combine(gameDir, "manifest.json"),
+        """{"name":"ATM10 fixture","version":"1.0","minecraft":{"version":"1.21.2","modLoaders":[{"id":"neoforge-21.2.1","primary":true}]}}""");
+    File.WriteAllText(Path.Combine(versionFixture, "mmc-pack.json"),
+        """{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.neoforged","version":"21.1.201"},{"uid":"unrelated","version":"ignored"}]}""");
+    string jar = Path.Combine(versionFixture, "client.jar");
+    using (var zip = System.IO.Compression.ZipFile.Open(jar, System.IO.Compression.ZipArchiveMode.Create))
+    using (var writer = new StreamWriter(zip.CreateEntry("version.json").Open()))
+        writer.Write("""{"id":"1.21.1","name":"1.21.1","world_version":3955}""");
+    string versionReport = MinecraftInstanceVersions.Inspect(options, jar);
+    Check(versionReport.Contains("CurseForge loader name: neoforge-21.1.200") &&
+        versionReport.Contains("Manifest Minecraft version: 1.21.2") &&
+        versionReport.Contains("Prism net.neoforged: 21.1.201") &&
+        versionReport.Contains("Client JAR version ID: 1.21.1"),
+        "Instance report preserves conflicting source versions without choosing one");
+    Check(!versionReport.Contains(versionFixture) && !versionReport.Contains("unrelated") &&
+        File.ReadAllText(options) == "key_key.inventory:key.keyboard.e",
+        "Version report avoids full paths and leaves options unchanged");
+    File.WriteAllText(Path.Combine(gameDir, "minecraftinstance.json"), "{bad");
+    Check(MinecraftInstanceVersions.Inspect(options, null).Contains("CurseForge instance: unreadable or malformed") &&
+        MinecraftInstanceVersions.Inspect(options, null).Contains("Manifest Minecraft version: 1.21.2"),
+        "Malformed metadata isolated from other sources");
+    string empty = Path.Combine(versionFixture, "empty");
+    Directory.CreateDirectory(empty);
+    Check(MinecraftInstanceVersions.Inspect(Path.Combine(empty, "options.txt"), null)
+        .Contains("No recognized metadata found"), "Missing metadata does not invent versions");
+}
+finally { if (Directory.Exists(versionFixture)) Directory.Delete(versionFixture, true); }

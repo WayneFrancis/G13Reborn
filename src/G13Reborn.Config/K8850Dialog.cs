@@ -290,6 +290,7 @@ internal sealed class K8850Dialog : Form
         minecraftMenu.DropDownItems.Add(_autoMinecraft);
         var minecraftAdvanced = new ToolStripMenuItem("Advanced");
         minecraftMenu.DropDownItems.Add(minecraftAdvanced);
+        Add(minecraftAdvanced, "Instance versions...", ShowMinecraftInstanceVersions);
         Add(minecraftAdvanced, "Select client JAR...", SelectMinecraftClient);
         Add(minecraftAdvanced, "Auto-detect client JAR", () => {
             _store.MinecraftClientJarPath = null; Save(); RefreshMinecraftBindings();
@@ -471,6 +472,35 @@ internal sealed class K8850Dialog : Form
         _store.MinecraftOptionsPath = path;
         AcceptMinecraftSnapshot(bindings, stamp);
         Save();
+    }
+
+    private void ShowMinecraftInstanceVersions()
+    {
+        if (string.IsNullOrWhiteSpace(_store.MinecraftOptionsPath))
+        {
+            MessageBox.Show(this, "Link the Minecraft instance options.txt first.");
+            return;
+        }
+        string? client = _store.MinecraftClientJarPath ?? _minecraftBindings?.VanillaClientPath ??
+            MinecraftBindings.FindVanillaClient(_store.MinecraftOptionsPath);
+        var report = MinecraftInstanceVersions.Inspect(_store.MinecraftOptionsPath, client);
+        using var dialog = new Form { Text = "Minecraft instance versions — read only",
+            Size = new Size(720, 520), MinimumSize = new Size(460, 320), StartPosition = FormStartPosition.CenterParent };
+        var body = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Both, WordWrap = false, Text = report };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(5) };
+        var copy = new Button { Text = "Copy report", AutoSize = true };
+        copy.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(report); }
+            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Copy report"); }
+        };
+        var close = new Button { Text = "Close", AutoSize = true };
+        close.Click += (_, _) => dialog.Close();
+        bar.Controls.AddRange(new Control[] { copy, close });
+        dialog.Controls.Add(body);
+        dialog.Controls.Add(bar);
+        dialog.ShowDialog(this);
     }
 
     private void SelectMinecraftClient()

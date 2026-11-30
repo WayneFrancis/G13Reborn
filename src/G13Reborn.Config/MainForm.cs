@@ -39,11 +39,11 @@ public sealed class MainForm : Form
     private readonly Button _stop = new() { Text = "Stop / release", AutoSize = true };
     private readonly CheckBox _keyboardMouse = new()
     {
-        Text = "Enable keyboard/mouse injection", AutoSize = true
+        Text = "Keyboard & mouse output", AutoSize = true, Checked = true, UseMnemonic = false
     };
     private readonly CheckBox _vJoyEnabled = new()
     {
-        Text = "Enable vJoy X/Y and buttons", AutoSize = true, Checked = true
+        Text = "Virtual joystick output", AutoSize = true, Checked = true
     };
     private readonly NumericUpDown _deadzone = new()
     {
@@ -82,6 +82,12 @@ public sealed class MainForm : Form
     private readonly Label _scanStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
     private readonly Label _forwardingStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0), Text = "Stopped" };
     private readonly Label _capabilitySummary = new() { AutoSize = true, MaximumSize = new Size(174, 0) };
+    private readonly Label _lgsWarning = new() { AutoSize = true, MaximumSize = new Size(174, 0),
+        ForeColor = Color.DarkRed, Visible = false };
+    private readonly Label _outputWarning = new() { AutoSize = true, MaximumSize = new Size(174, 0),
+        ForeColor = Color.DarkRed, Visible = false };
+    private DateTime _nextLgsPoll = DateTime.MinValue;
+    private bool _startingForwarding;
     private Control? _g13Workspace;
     private K8850Dialog? _k8850Workspace;
     private DeviceFamily _selectedFamily = DeviceFamily.LogitechG13;
@@ -349,6 +355,10 @@ public sealed class MainForm : Form
         LoadProfile(_currentName);
         RefreshDevices();
         UpdateControlState();
+        LoadOutputPreferences();
+        _keyboardMouse.CheckedChanged += (_, _) => SaveOutputPreferences();
+        _vJoyEnabled.CheckedChanged += (_, _) => SaveOutputPreferences();
+        RefreshLgsWarning();
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
         RefreshWorkspaceInventory();
@@ -393,6 +403,8 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(new Label { Text = "G13 FORWARDING", AutoSize = true,
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
         sidebar.Controls.Add(_forwardingStatus);
+        sidebar.Controls.Add(_lgsWarning);
+        sidebar.Controls.Add(_outputWarning);
         var goToG13 = new LinkLabel { Text = "Open forwarding controls", AutoSize = true };
         goToG13.LinkClicked += (_, _) => SelectWorkspace(DeviceFamily.LogitechG13);
         sidebar.Controls.Add(goToG13);
@@ -914,7 +926,69 @@ public sealed class MainForm : Form
         UpdateControlState();
     }
 
+    private void LoadOutputPreferences()
+    {
+        try
+        {
+            var preferences = ForwardingOutputPreferences.Load(ForwardingOutputPreferences.FilePath);
+            _keyboardMouse.Checked = preferences.KeyboardMouse;
+            _vJoyEnabled.Checked = preferences.VirtualJoystick;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Could not load output preferences. Both outputs default to enabled; forwarding is still stopped. " + ex.Message,
+                "Output preferences", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void SaveOutputPreferences()
+    {
+        try
+        {
+            new ForwardingOutputPreferences { KeyboardMouse = _keyboardMouse.Checked,
+                VirtualJoystick = _vJoyEnabled.Checked }.Save(ForwardingOutputPreferences.FilePath);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Could not remember output settings: " + ex.Message,
+                "Output preferences", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private bool? RefreshLgsWarning()
+    {
+        _nextLgsPoll = DateTime.UtcNow.AddSeconds(3);
+        bool? detected = null;
+        try
+        {
+            var processes = System.Diagnostics.Process.GetProcessesByName("LCore");
+            try { detected = processes.Any(p => ForwardingOutputPolicy.IsLogitechGamingSoftware(p.ProcessName)); }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+            or System.Security.SecurityException or NotSupportedException)
+        {
+            // A failed scan is not evidence that LGS is absent.
+        }
+        _lgsWarning.Text = detected switch
+        {
+            true => "Warning: Logitech Gaming Software is running. Both apps may send G13 macros. Exit LGS.",
+            false => "",
+            null => "Could not check whether Logitech Gaming Software is running."
+        };
+        _lgsWarning.Visible = detected != false;
+        return detected;
+    }
+
     private void StartForwarding()
+    {
+        if (_running || _startingForwarding) return;
+        _startingForwarding = true;
+        try { StartForwardingCore(); }
+        finally { _startingForwarding = false; }
+    }
+
+    private void StartForwardingCore()
     {
         if (_running) return;
         if (_devices.SelectedItem is not DeviceChoice device)
@@ -928,6 +1002,24 @@ public sealed class MainForm : Form
             return;
         }
         if (!SaveCurrentProfile()) return;
+        var applicableProfiles = _autoSwitch.Checked
+            ? _document.Profiles.Where(p => p == Current() || p.ExecutableNames.Count > 0)
+            : new[] { Current() }.AsEnumerable();
+        var warnings = ForwardingOutputPolicy.Warnings(applicableProfiles,
+            _keyboardMouse.Checked, _vJoyEnabled.Checked);
+        if (warnings.Count > 0 && MessageBox.Show(this,
+            string.Join(Environment.NewLine, warnings) +
+            "\r\n\r\nContinue with those assignments disabled?",
+            "Output configuration", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        bool? lgs = RefreshLgsWarning();
+        if (lgs != false && MessageBox.Show(this,
+            (lgs == true
+                ? "Logitech Gaming Software (LCore.exe) is running. It can execute its own G13 mappings and macros alongside G13Reborn. Exit Logitech Gaming Software from its notification-area icon first."
+                : "Unable to check whether Logitech Gaming Software is running.") +
+            "\r\n\r\nStart forwarding anyway?",
+            "Logitech Gaming Software conflict", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
         try
         {
@@ -1278,6 +1370,7 @@ public sealed class MainForm : Form
 
     private void RefreshStatus()
     {
+        if (DateTime.UtcNow >= _nextLgsPoll) RefreshLgsWarning();
         if (_running && DateTime.UtcNow >= _nextForegroundPoll)
         {
             _nextForegroundPoll = DateTime.UtcNow.AddMilliseconds(300);
@@ -1306,6 +1399,16 @@ public sealed class MainForm : Form
         }
         _activeProfileInfo.Text = "Active: " + activeName + activeLayerName;
         _forwardingStatus.Text = _running ? "Running: " + activeName + activeLayerName : "Stopped";
+        if (_running)
+        {
+            MappingProfile? active;
+            lock (_gate) active = _activeProfile;
+            var warnings = active == null ? Array.Empty<string>() :
+                ForwardingOutputPolicy.Warnings(new[] { active }, _nativeOutputEnabled, _vJoy != null).ToArray();
+            _outputWarning.Text = string.Join(Environment.NewLine, warnings);
+            _outputWarning.Visible = warnings.Length > 0;
+        }
+        else _outputWarning.Visible = false;
         int selectedLedLayer = Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
         if (_running && selectedLedLayer != 0)
             ApplyLayerLeds(selectedLedLayer);

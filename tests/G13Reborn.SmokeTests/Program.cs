@@ -2115,3 +2115,53 @@ try
         "Reject blocked target before replacing any file");
 }
 finally { if (Directory.Exists(workspaceFixture)) Directory.Delete(workspaceFixture, true); }
+
+
+// Advisory cross-device comparisons, using existing keyboard and HID encoders.
+var conflictG13 = new[]
+{
+    new ConflictAssignment("G1", "F13", MappingKind.Keyboard),
+    new ConflictAssignment("G2", "CTRL+F14", MappingKind.Keyboard),
+    new ConflictAssignment("G3", "F24", MappingKind.Keyboard),
+    new ConflictAssignment("G4", "MouseLeft", MappingKind.MouseLeft),
+    new ConflictAssignment("G5", "WheelDown", MappingKind.WheelDown),
+    new ConflictAssignment("G6", "1", MappingKind.VJoyButton),
+    new ConflictAssignment("G7", "macro", MappingKind.Macro),
+    new ConflictAssignment("G8", "not a valid key", MappingKind.Keyboard),
+    new ConflictAssignment("G9", "Shift+Ctrl+F15", MappingKind.Keyboard),
+    new ConflictAssignment("G10", "NumPad1", MappingKind.Keyboard)
+};
+var conflictK8850 = new[]
+{
+    new ConflictAssignment("Key 1", "hex: 68"),
+    new ConflictAssignment("Key 2", "F14"),
+    new ConflictAssignment("Key 3", "Rctrl+F14"),
+    new ConflictAssignment("Key 4", "Language 5"),
+    new ConflictAssignment("Key 5", "Left Click"),
+    new ConflictAssignment("Key 6", "Mouse: Wheel -3"),
+    new ConflictAssignment("Key 7", "F13,A"),
+    new ConflictAssignment("Key 8", "garbage"),
+    new ConflictAssignment("Key 9", "Ctrl+Shift+F15@100"),
+    new ConflictAssignment("Key 10", "NumPad 1"),
+    new ConflictAssignment("Key 11", "1"),
+    new ConflictAssignment("Key 12", "")
+};
+var conflictsReport = AssignmentConflicts.Compare(conflictG13, conflictK8850);
+Check(conflictsReport.Overlaps.Count == 8, "Cross-device pair count excludes sequences and unrelated namespaces");
+Check(conflictsReport.Overlaps.Any(x => x.G13.StartsWith("G1:") && x.K8850.StartsWith("Key 1:") &&
+    x.Classification == "Shared key"), "Raw HID F13 matches G13 F13");
+Check(conflictsReport.Overlaps.Any(x => x.Classification == "Minecraft alias" && x.K8850.Contains("Language 5")),
+    "Observed Language 5 alias distinguished from ordinary key equivalence");
+Check(conflictsReport.Overlaps.Any(x => x.Classification == "Modifier overlap") &&
+    conflictsReport.Overlaps.Any(x => x.Classification == "Modifier-side ambiguity"),
+    "Modifiers distinguished from exact base key matches");
+Check(conflictsReport.Overlaps.Any(x => x.G13.StartsWith("G9:") && x.Note.Contains("delay")),
+    "Multi-modifier chord order normalized and delay reported");
+Check(conflictsReport.Overlaps.Count(x => x.Classification == "Shared mouse target") == 2 &&
+    conflictsReport.Overlaps.Any(x => x.Note.Contains("magnitude")), "Mouse click and wheel overlap distinguished");
+Check(conflictsReport.Overlaps.Any(x => x.G13.StartsWith("G10:") && x.K8850.StartsWith("Key 10:")) &&
+    !conflictsReport.Overlaps.Any(x => x.K8850.StartsWith("Key 11:")), "Keypad and ordinary number distinct");
+Check(conflictsReport.Uncompared.Count == 5 && conflictsReport.G13Comparable == 7 &&
+    conflictsReport.K8850Comparable == 9, "Skipped invalid, macro, sequence and vJoy outputs counted");
+Check(AssignmentConflicts.Compare(Array.Empty<ConflictAssignment>(), conflictK8850).Overlaps.Count == 0,
+    "No invented overlaps when device assignments absent");

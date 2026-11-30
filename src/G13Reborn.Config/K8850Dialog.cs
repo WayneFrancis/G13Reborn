@@ -430,16 +430,21 @@ internal sealed class K8850Dialog : Form
     internal ReferenceSnapshot AssignmentSnapshot(int requestedLayer)
     {
         int layer = requestedLayer == 0 ? (int)_layer.Value : requestedLayer;
-        string layerName = _profile.LayerNames.GetValueOrDefault(layer, "");
+        return ProfileAssignmentSnapshot(_profile, layer);
+    }
+
+    internal static ReferenceSnapshot ProfileAssignmentSnapshot(K8850Profile profile, int layer)
+    {
+        string layerName = profile.LayerNames.GetValueOrDefault(layer, "");
         var rows = Enumerable.Range(1, 25).Select(slot =>
         {
             string key = $"{layer}:{slot}";
             string control = slot <= 16 ? $"Key {slot}" :
                 $"Knob {(slot - 17) / 3 + 1} {new[] { "CCW", "Press", "CW" }[(slot - 17) % 3]}";
-            return new ReferenceAssignment(control, _profile.Bindings.GetValueOrDefault(key, ""),
-                _profile.Labels.GetValueOrDefault(key, ""));
+            return new ReferenceAssignment(control, profile.Bindings.GetValueOrDefault(key, ""),
+                profile.Labels.GetValueOrDefault(key, ""));
         }).ToArray();
-        return new ReferenceSnapshot($"K8850 — {_profile.Name} — Layer {layer}" +
+        return new ReferenceSnapshot($"K8850 — {profile.Name} — Layer {layer}" +
             (string.IsNullOrWhiteSpace(layerName) ? "" : $" ({layerName})"),
             "Local editor assignments, not verified device contents. Physical active layer cannot be detected; select it manually.", rows);
     }

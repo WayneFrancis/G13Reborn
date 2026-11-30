@@ -418,6 +418,9 @@ public sealed class MainForm : Form
         var reference = new Button { Text = "Assignment reference...", Width = 174, Height = 30 };
         reference.Click += (_, _) => ShowAssignmentReference();
         sidebar.Controls.Add(reference);
+        var conflicts = new Button { Text = "Assignment conflicts...", Width = 174, Height = 30 };
+        conflicts.Click += (_, _) => ShowAssignmentConflicts();
+        sidebar.Controls.Add(conflicts);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
         sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
@@ -1022,7 +1025,25 @@ public sealed class MainForm : Form
         _assignmentReference.Show(this);
     }
 
-    private ReferenceSnapshot GetReferenceSnapshot(bool k8850, int requestedLayer)
+    private void ShowAssignmentConflicts()
+    {
+        using var dialog = new AssignmentConflictDialog(
+            layer => GetReferenceSnapshot(false, layer, includeOutputStatus: false),
+            layer =>
+            {
+                if (_k8850Workspace != null) return _k8850Workspace.AssignmentSnapshot(layer);
+                var store = K8850Profiles.Load();
+                var snapshot = K8850Dialog.ProfileAssignmentSnapshot(
+                    store.Profiles.First(p => p.Name == store.Active), layer == 0 ? 1 : layer);
+                return snapshot with { Note = "Saved local profile (editor not loaded); layer 1 if following editor. Hardware not verified." };
+            });
+        dialog.ShowDialog(this);
+    }
+
+    private ReferenceSnapshot GetReferenceSnapshot(bool k8850, int requestedLayer) =>
+        GetReferenceSnapshot(k8850, requestedLayer, includeOutputStatus: true);
+
+    private ReferenceSnapshot GetReferenceSnapshot(bool k8850, int requestedLayer, bool includeOutputStatus)
     {
         if (k8850)
             return _k8850Workspace?.AssignmentSnapshot(requestedLayer) ??
@@ -1053,9 +1074,9 @@ public sealed class MainForm : Form
             if (action == null || action.Kind == MappingKind.None)
                 return new ReferenceAssignment(button.Name, "", "");
             string detail = action.Parameter;
-            if (active != null && action.Kind == MappingKind.VJoyButton && _vJoy == null)
+            if (includeOutputStatus && active != null && action.Kind == MappingKind.VJoyButton && _vJoy == null)
                 detail += " (output disabled)";
-            else if (active != null && action.Kind != MappingKind.VJoyButton && !_nativeOutputEnabled)
+            else if (includeOutputStatus && active != null && action.Kind != MappingKind.VJoyButton && !_nativeOutputEnabled)
                 detail += " (output disabled)";
             return new ReferenceAssignment(button.Name, action.Kind.ToString(), detail);
         }).ToList();

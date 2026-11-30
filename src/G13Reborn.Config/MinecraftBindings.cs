@@ -192,6 +192,11 @@ internal sealed class MinecraftBindings
         return new KeyUsage(binding, signature, exact, related, modifierActions);
     }
 
+    // Share the existing Minecraft base-key interpretation with the advisory
+    // cross-device inspector; this constructs a local report, not a HID write.
+    internal static string? KeyboardUsageSignature(byte usage) =>
+        Signature(G13Reborn.Device.Hid.K8850Protocol.Keyboard(1, 1, usage));
+
     private static string? Signature(byte[] report)
     {
         if (report[4] == 2 && report[12] == 0 && report[9] is 0xb5 or 0xb6)

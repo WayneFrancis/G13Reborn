@@ -30,16 +30,21 @@ internal sealed class K8850Profiles
         if (!File.Exists(path)) return new();
         try
         {
-            var store = JsonSerializer.Deserialize<K8850Profiles>(File.ReadAllText(path))
-                ?? throw new InvalidDataException("Invalid K8850 profile file.");
-            store.ValidateStructure();
-            return store;
+            return Deserialize(File.ReadAllText(path));
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException)
         {
             throw new InvalidDataException($"Cannot load '{path}'. The original file was not changed. " +
                 $"Check the file or its previous-save backup '{path}.bak'. " + ex.Message, ex);
         }
+    }
+
+    internal static K8850Profiles Deserialize(string json)
+    {
+        var store = JsonSerializer.Deserialize<K8850Profiles>(json)
+            ?? throw new InvalidDataException("Invalid K8850 profile file.");
+        store.ValidateStructure();
+        return store;
     }
 
     private void ValidateStructure()

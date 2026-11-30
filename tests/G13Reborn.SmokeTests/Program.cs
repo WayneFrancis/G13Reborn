@@ -1989,3 +1989,75 @@ Check(!G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2
     new[] { "", "", "", "invalid", "" }, false, false), "Invalid count does not match");
 Check(G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2, "",
     new[] { "", "", "", "", "" }, false, false), "Clear filters restores rows");
+
+
+// Offline workspace backup: actual files in a disposable fixture, no device access.
+var workspaceFixture = Path.Combine(Path.GetTempPath(), "G13Reborn-workspace-" + Guid.NewGuid().ToString("N"));
+try
+{
+    string original = Path.Combine(workspaceFixture, "original");
+    string destination = Path.Combine(workspaceFixture, "destination");
+    Directory.CreateDirectory(original);
+    Directory.CreateDirectory(destination);
+    string archive = Path.Combine(workspaceFixture, "workspace.zip");
+    string profilesJson = System.Text.Json.JsonSerializer.Serialize(new ProfilesDocument());
+    File.WriteAllText(Path.Combine(original, "profiles.json"), profilesJson);
+    File.WriteAllText(Path.Combine(original, "profiles.json.bak"), "historical damaged backup");
+    var backupK8850 = new K8850Profiles();
+    backupK8850.Profiles[0].Bindings["1:1"] = "F13";
+    backupK8850.LastSent["old-hardware"] = "F13";
+    backupK8850.SaveTo(Path.Combine(original, "k8850-profiles.json"));
+    new ForwardingOutputPreferences { KeyboardMouse = false }.Save(Path.Combine(original, "forwarding-output.json"));
+    File.WriteAllText(Path.Combine(original, "main-window.json"),
+        """{"X":20,"Y":30,"Width":800,"Height":600,"Maximized":false}""");
+    File.WriteAllText(Path.Combine(original, "unknown.json"), "excluded");
+    Check(WorkspaceBackup.Export(original, archive) == 5, "Backup includes saved files and historical backup only");
+    var plan = WorkspaceBackup.Inspect(archive);
+    Check(plan.Files.Count == 4 && !plan.Files.Contains("profiles.json.bak"), "Restore excludes historical backup");
+    File.WriteAllText(Path.Combine(destination, "profiles.json"), "original even if corrupt");
+    File.WriteAllText(Path.Combine(destination, "profiles.json.bak"), "previous save untouched");
+    File.WriteAllText(Path.Combine(destination, "unknown.json"), "untouched");
+    File.WriteAllText(Path.Combine(destination, "k8850-window.json"), "absent in archive");
+    string recovery = WorkspaceBackup.Restore(destination, plan);
+    Check(File.ReadAllText(Path.Combine(recovery, "profiles.json")) == "original even if corrupt" &&
+        File.Exists(Path.Combine(recovery, "restore-recovery.json")), "Restore preserves originals and recovery manifest");
+    Check(File.ReadAllText(Path.Combine(destination, "profiles.json")) == profilesJson &&
+        File.ReadAllText(Path.Combine(destination, "profiles.json.bak")) == "previous save untouched" &&
+        File.ReadAllText(Path.Combine(destination, "unknown.json")) == "untouched" &&
+        File.ReadAllText(Path.Combine(destination, "k8850-window.json")) == "absent in archive",
+        "Restore replaces only present primary settings");
+    var restoredK8850 = K8850Profiles.LoadFrom(Path.Combine(destination, "k8850-profiles.json"));
+    Check(restoredK8850.Profiles[0].Bindings["1:1"] == "F13" && restoredK8850.LastSent.Count == 0,
+        "K8850 local assignments restored without stale upload history");
+    Check(!ForwardingOutputPreferences.Load(Path.Combine(destination, "forwarding-output.json")).KeyboardMouse,
+        "Forwarding preferences restored");
+    bool existingArchiveRejected = false;
+    try { WorkspaceBackup.Export(original, archive); }
+    catch (IOException) { existingArchiveRejected = true; }
+    Check(existingArchiveRejected && WorkspaceBackup.Inspect(archive).Files.Count == 4,
+        "Export cannot replace existing archive");
+
+    string malformed = Path.Combine(workspaceFixture, "malformed.zip");
+    File.WriteAllText(Path.Combine(original, "profiles.json"), "{}");
+    WorkspaceBackup.Export(original, malformed);
+    bool invalidRejected = false;
+    try { WorkspaceBackup.Inspect(malformed); }
+    catch (InvalidDataException) { invalidRejected = true; }
+    Check(invalidRejected && File.ReadAllText(Path.Combine(destination, "profiles.json")) == profilesJson,
+        "Malformed primary rejected before restore");
+    string traversal = Path.Combine(workspaceFixture, "traversal.zip");
+    using (var zip = System.IO.Compression.ZipFile.Open(traversal, System.IO.Compression.ZipArchiveMode.Create))
+        zip.CreateEntry("../profiles.json");
+    bool traversalRejected = false;
+    try { WorkspaceBackup.Inspect(traversal); }
+    catch (InvalidDataException) { traversalRejected = true; }
+    Check(traversalRejected, "Reject unexpected archive paths without extraction");
+    string blocked = Path.Combine(workspaceFixture, "blocked");
+    Directory.CreateDirectory(Path.Combine(blocked, "profiles.json"));
+    bool blockedRejected = false;
+    try { WorkspaceBackup.Restore(blocked, plan); }
+    catch (IOException) { blockedRejected = true; }
+    Check(blockedRejected && !File.Exists(Path.Combine(blocked, "forwarding-output.json")),
+        "Reject blocked target before replacing any file");
+}
+finally { if (Directory.Exists(workspaceFixture)) Directory.Delete(workspaceFixture, true); }

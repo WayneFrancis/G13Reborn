@@ -200,8 +200,12 @@ public static class ProfileStore
     {
         if (!File.Exists(FilePath))
             return new ProfilesDocument();
-        var result = JsonSerializer.Deserialize<ProfilesDocument>(
-            File.ReadAllText(FilePath), JsonOptions) ??
+        return Deserialize(File.ReadAllText(FilePath));
+    }
+
+    public static ProfilesDocument Deserialize(string json)
+    {
+        var result = JsonSerializer.Deserialize<ProfilesDocument>(json, JsonOptions) ??
             throw new InvalidDataException("The profile file was empty.");
         Validate(result);
         return result;

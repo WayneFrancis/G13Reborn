@@ -1976,3 +1976,16 @@ Check(ForwardingOutputPolicy.IsLogitechGamingSoftware("LCore") &&
     !ForwardingOutputPolicy.IsLogitechGamingSoftware("lghub") &&
     !ForwardingOutputPolicy.IsLogitechGamingSoftware("LCoreHelper"), "Recognise legacy LGS without confusing G HUB");
 Console.WriteLine("Forwarding preferences and conflict policy tests passed.");
+
+string[] actionFilterValues = { "Open Inventory", "key.keyboard.e", "1:2, 2:3", "2", "key.inventory" };
+Check(G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2, "inventory",
+    new[] { "OPEN", "keyboard.e", "2:3", "2", "key.inventory" }, true, true),
+    "Saved actions combine all column filters and global filters");
+Check(!G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2, "",
+    new[] { "", "", "", "1", "" }, false, false), "Shared count filter is exact");
+Check(!G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2, "",
+    new[] { "", "f13", "", "", "" }, false, false), "Saved input column filters independently");
+Check(!G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2, "",
+    new[] { "", "", "", "invalid", "" }, false, false), "Invalid count does not match");
+Check(G13Reborn.Config.MinecraftSavedActionFilter.Matches(actionFilterValues, 2, "",
+    new[] { "", "", "", "", "" }, false, false), "Clear filters restores rows");

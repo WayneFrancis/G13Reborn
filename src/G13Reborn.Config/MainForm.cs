@@ -134,6 +134,7 @@ public sealed class MainForm : Form
         Size = new Size(1050, 800);
         MinimumSize = new Size(880, 600);
         StartPosition = FormStartPosition.CenterScreen;
+        WindowPlacement.Attach(this, "main");
 
         var root = new TableLayoutPanel
         {
@@ -157,6 +158,21 @@ public sealed class MainForm : Form
             TextLabel("Profile"), _profiles, _addProfile, _deleteProfile,
             _saveProfile, _editMacros
         });
+        var macropad = new Button { Text = "K8850 Macropad...", AutoSize = true };
+        macropad.Click += (_, _) =>
+        {
+            try
+            {
+                using var dialog = new K8850Dialog();
+                dialog.ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Cannot open the K8850 editor:\r\n\r\n" + ex.Message,
+                    "K8850 Macropad", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+        profileBar.Controls.Add(macropad);
         root.Controls.Add(profileBar, 0, 0);
 
         var associationBar = new FlowLayoutPanel

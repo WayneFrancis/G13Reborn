@@ -1,3 +1,4 @@
+using G13Reborn.Config;
 using G13Reborn.Device;
 using G13Reborn.Device.Hid;
 using G13Reborn.VirtualController;
@@ -1528,3 +1529,389 @@ var sample = VirtualHidKeyboardProtocol.Encode(VirtualHidKeyboardProtocol.Create
 Check(Convert.ToHexString(sample) == "564831330100080000000E0000000000", "Virtual HID K key report packet matches the driver contract");
 Check(VirtualHidKeyboardProtocol.ReleaseAll().Length == VirtualHidKeyboardProtocol.PacketLength, "Virtual HID release packet length");
 Console.WriteLine("Virtual HID protocol packet tests passed.");
+
+// K8850 packet and binding regression tests: no HID device access.
+static void K8850Packet(byte[] actual, params (int Offset, byte Value)[] fields)
+{
+    var expected = new byte[64];
+    foreach (var (offset, value) in fields) expected[offset] = value;
+    Check(actual.SequenceEqual(expected), "K8850 exact packet: " + Convert.ToHexString(expected));
+}
+static void K8850Reject<T>(Action action, string description) where T : Exception
+{
+    bool rejected = false;
+    try { action(); } catch (T) { rejected = true; }
+    Check(rejected, description);
+}
+Check(Enumerable.Range(1, 16).All(i => K8850Protocol.Button(i) == i), "K8850 button slots");
+for (int knob = 1; knob <= 3; knob++)
+    foreach (var action in Enum.GetValues<K8850Protocol.KnobAction>())
+        Check(K8850Protocol.Knob(knob, action) == 17 + (knob - 1) * 3 + (int)action, "K8850 encoder slot");
+K8850Packet(K8850Protocol.Finish(), (0,3), (1,0xfd), (2,0xfe), (3,0xff));
+K8850Packet(K8850Binding.Encode(25,16,"Ctrl+Shift+A"), (0,3),(1,0xfd),(2,25),(3,16),(4,1),(6,3),(9,0xf1),(12,0xf2),(15,4));
+K8850Packet(K8850Binding.Encode(1,1,"Volume Up"), (0,3),(1,0xfd),(2,1),(3,1),(4,2),(6,2),(9,0xe9));
+K8850Packet(K8850Protocol.Media(1,1,0x192), (0,3),(1,0xfd),(2,1),(3,1),(4,2),(6,2),(9,0x92),(12,1));
+K8850Packet(K8850Binding.Encode(1,1,"Wheel Down"), (0,3),(1,0xfd),(2,1),(3,1),(4,3),(5,1),(6,4),(21,0xff));
+K8850Packet(K8850Binding.Encode(1,1,"Right Click"), (0,3),(1,0xfd),(2,1),(3,1),(4,3),(5,1),(6,4),(12,2));
+for (int i = 1; i <= 24; i++)
+{
+    byte usage = (byte)(i <= 12 ? 0x3a + i - 1 : 0x68 + i - 13);
+    Check(K8850Binding.Encode(1,1,$"F{i}").SequenceEqual(K8850Protocol.Keyboard(1,1,usage)), $"K8850 F{i} usage");
+}
+for (int i = 1; i <= 9; i++)
+{
+    Check(K8850Binding.Encode(1,1,$"International {i}")[9] == 0x86+i, $"K8850 International {i}");
+    Check(K8850Binding.Encode(1,1,$"Language {i}")[9] == 0x8f+i, $"K8850 Language {i}");
+}
+Check(K8850Binding.Encode(1,1,"hex: 68").SequenceEqual(K8850Binding.Encode(1,1,"F13")), "K8850 raw hex equals named F13");
+Check(K8850Binding.Encode(1,1,"A,B")[12] == 5, "K8850 sequence encoding");
+Check(K8850Protocol.Keyboard(1,1,Enumerable.Repeat((byte)4,18).ToArray())[60] == 4, "K8850 maximum token count");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Keyboard(0,1,4), "K8850 invalid slot");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Keyboard(1,17,4), "K8850 invalid layer");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Keyboard(1,1), "K8850 empty tokens");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Keyboard(1,1,new byte[19]), "K8850 excessive tokens");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"F25"), "K8850 invalid named key");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A+B"), "K8850 invalid chord");
+K8850Reject<ArgumentException>(() => K8850Protocol.Mouse(1,1,buttons:1,wheel:1), "K8850 mixed mouse actions");
+Console.WriteLine("K8850 protocol and binding regression tests passed.");
+
+var minecraftOptionsSample = MinecraftBindings.Parse(new[] {
+    "key_key.example.hover:key.keyboard.f13",
+    "key_key.example.second:key.keyboard.f13:NONE",
+    "key_key.example.modified:key.keyboard.f13:CONTROL",
+    "key_key.example.international:scancode.115",
+    "key_key.example.language:key.scancode.120",
+    "key_key.example.unbound:key.keyboard.unknown",
+    "key_key.example.media:scancode.256",
+    "key_key.example.click:key.mouse.left",
+    "fov:0.5"
+});
+Check(minecraftOptionsSample.Count == 7, "Minecraft options parsing count");
+Check(minecraftOptionsSample.Match("F13").Count == 2, "Minecraft duplicate actions preserved");
+Check(minecraftOptionsSample.Match("hex: 68").SequenceEqual(minecraftOptionsSample.Match("F13")), "Minecraft raw HID equivalence");
+Check(minecraftOptionsSample.Match("Ctrl+F13").Single() == "key.example.modified", "Minecraft modifier match");
+Check(minecraftOptionsSample.Match("International 1").Single() == "key.example.international", "Minecraft international scancode");
+Check(minecraftOptionsSample.Match("Language 3").Single() == "key.example.language", "Minecraft alternate scancode prefix");
+Check(minecraftOptionsSample.Match("Next Track").SequenceEqual(minecraftOptionsSample.Match("Previous Track")), "Minecraft observed media collision");
+Check(minecraftOptionsSample.Match("Left Click").Single() == "key.example.click", "Minecraft mouse match");
+Check(minecraftOptionsSample.Match("Ctrl+Shift+F13").Count == 0 && minecraftOptionsSample.Match("A,B").Count == 0, "Minecraft no speculative multi-modifier or sequence matching");
+Console.WriteLine("Minecraft options keybinding matcher tests passed.");
+
+string minecraftTestJar = Path.Combine(Path.GetTempPath(), "g13-minecraft-" + Guid.NewGuid().ToString("N") + ".jar");
+try
+{
+    using (var archive = System.IO.Compression.ZipFile.Open(minecraftTestJar, System.IO.Compression.ZipArchiveMode.Create))
+    {
+        using (var writer = new StreamWriter(archive.CreateEntry("assets/example/lang/en_us.json").Open()))
+            writer.Write("{\"key.example.hover\":\"Toggle Hover\",\"key.example.modified\":\"Modified Action\",\"unrelated\":\"Ignored\"}");
+        using (var writer = new StreamWriter(archive.CreateEntry("assets/example/lang/de_de.json").Open()))
+            writer.Write("{\"key.example.second\":\"Nicht Englisch\"}");
+    }
+    minecraftOptionsSample.LoadTranslations(new[] { minecraftTestJar });
+    Check(minecraftOptionsSample.TranslationCount == 2, "Only relevant English action translations loaded");
+    Check(minecraftOptionsSample.Describe("key.example.hover") == "Toggle Hover", "Minecraft translation lookup");
+    Check(minecraftOptionsSample.Describe("key.example.second") == "key.example.second", "Unresolved action falls back to identifier");
+    Check(minecraftOptionsSample.Entries.Single(e => e.Id == "key.example.hover").SharedCount == 2, "Shared Minecraft input count");
+    Check(minecraftOptionsSample.Entries.Single(e => e.Id == "key.example.modified").SharedCount == 1, "Modifier-specific shared count");
+    Check(MinecraftBindings.GetSignature("Ctrl+F13") == "key.keyboard.f13:CONTROL", "Minecraft canonical input signature");
+}
+finally { File.Delete(minecraftTestJar); }
+Console.WriteLine("Minecraft language resource and action list tests passed.");
+
+var minecraftUsageSample = MinecraftBindings.Parse(new[] {
+    "key_key.example.normal:key.keyboard.f13",
+    "key_key.example.chord:key.keyboard.f13:SHIFT",
+    "key_key.example.sneak:key.keyboard.left.shift",
+    "key_key.example.right:key.keyboard.right.shift",
+    "key_key.example.intl:scancode.115"
+});
+var minecraftShiftUsage = minecraftUsageSample.Inspect("Shift+F13")!;
+Check(minecraftShiftUsage.ExactActions.SequenceEqual(new[] { "key.example.chord" }), "Minecraft exact chord action");
+Check(minecraftShiftUsage.OtherModifierActions.SequenceEqual(new[] { "key.example.normal" }), "Minecraft same-base action warning");
+Check(minecraftShiftUsage.ModifierKeyActions.SequenceEqual(new[] { "key.example.sneak" }), "Minecraft standalone left shift warning");
+Check(minecraftUsageSample.Inspect("RShift+F13")!.ModifierKeyActions.SequenceEqual(new[] { "key.example.right" }), "Minecraft standalone right shift warning");
+Check(minecraftUsageSample.Inspect("F13")!.OtherModifierActions.SequenceEqual(new[] { "key.example.chord" }), "Minecraft unmodified key detects chord reservation");
+Check(minecraftUsageSample.Inspect("F24")!.ExactActions.Count == 0 &&
+    minecraftUsageSample.Inspect("F24")!.OtherModifierActions.Count == 0, "Minecraft unused extended candidate");
+Check(minecraftUsageSample.Inspect("International 1")!.ExactActions.Count == 1, "Minecraft international reservation");
+Check(minecraftUsageSample.Inspect("A,B") == null, "Minecraft sequence availability unknown");
+Console.WriteLine("Minecraft gaming key availability and modifier warning tests passed.");
+
+var minecraftReloadFolder = Path.Combine(Path.GetTempPath(), "g13-reload-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(minecraftReloadFolder);
+try
+{
+    var reloadOptions = Path.Combine(minecraftReloadFolder, "options.txt");
+    var reloadMods = Directory.CreateDirectory(Path.Combine(minecraftReloadFolder, "mods")).FullName;
+    var reloadJar = Path.Combine(reloadMods, "example.jar");
+    using (var archive = System.IO.Compression.ZipFile.Open(reloadJar, System.IO.Compression.ZipArchiveMode.Create))
+    using (var writer = new StreamWriter(archive.CreateEntry("assets/example/lang/en_us.json").Open()))
+        writer.Write("{\"key.example.old\":\"Old action\",\"key.example.unbound\":\"Newly bound action\"}");
+    File.WriteAllLines(reloadOptions, new[] {
+        "key_key.example.old:key.keyboard.f13",
+        "key_key.example.unbound:key.keyboard.unknown"
+    });
+    var initialMinecraft = MinecraftBindings.Load(reloadOptions);
+    Check(initialMinecraft.Count == 1 && initialMinecraft.TranslationCount == 1, "Initial Minecraft bound count");
+    File.Delete(reloadJar); // Prove ordinary refresh does not need to reopen the archive.
+    File.WriteAllLines(reloadOptions, new[] {
+        "key_key.example.old:key.keyboard.f14",
+        "key_key.example.unbound:key.keyboard.f15"
+    });
+    var reloadedMinecraft = initialMinecraft.ReloadOptions(reloadOptions);
+    Check(reloadedMinecraft.Match("F13").Count == 0 &&
+        reloadedMinecraft.Match("F14").Single() == "key.example.old", "Minecraft reload reflects changed key");
+    Check(reloadedMinecraft.Describe("key.example.unbound") == "Newly bound action" &&
+        reloadedMinecraft.TranslationCount == 2, "Previously unbound action translation retained");
+    Check(initialMinecraft.Match("F13").Count == 1, "Minecraft reload leaves previous snapshot unchanged");
+}
+finally { Directory.Delete(minecraftReloadFolder, true); }
+Console.WriteLine("Minecraft options refresh and translation cache tests passed.");
+
+var minecraftVanillaFolder = Path.Combine(Path.GetTempPath(), "g13-vanilla-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(minecraftVanillaFolder);
+try
+{
+    string vanillaOptions = Path.Combine(minecraftVanillaFolder, "options.txt");
+    string vanillaVersion = "1.21.1";
+    string vanillaVersionDir = Directory.CreateDirectory(Path.Combine(minecraftVanillaFolder, "versions", vanillaVersion)).FullName;
+    string vanillaJar = Path.Combine(vanillaVersionDir, vanillaVersion + ".jar");
+    using (var archive = System.IO.Compression.ZipFile.Open(vanillaJar, System.IO.Compression.ZipArchiveMode.Create))
+    using (var writer = new StreamWriter(archive.CreateEntry("assets/minecraft/lang/en_us.json").Open()))
+        writer.Write("{\"key.jump\":\"Jump\",\"key.sneak\":\"Sneak\"}");
+    File.WriteAllText(Path.Combine(minecraftVanillaFolder, "manifest.json"), "{\"minecraft\":{\"version\":\"1.21.1\"}}");
+    File.WriteAllLines(vanillaOptions, new[] { "key_key.jump:key.keyboard.space", "key_key.sneak:key.keyboard.left.shift" });
+    var vanillaBindings = MinecraftBindings.Load(vanillaOptions);
+    Check(vanillaBindings.VanillaClientPath == vanillaJar, "Minecraft client exact version autodetection");
+    Check(vanillaBindings.Describe("key.jump") == "Jump", "Vanilla action translation");
+    File.Delete(Path.Combine(minecraftVanillaFolder, "manifest.json"));
+    Check(MinecraftBindings.FindVanillaClient(vanillaOptions) == null, "No guessing vanilla version without metadata");
+    Check(MinecraftBindings.Load(vanillaOptions, vanillaJar).Describe("key.sneak") == "Sneak", "Explicit vanilla client translation");
+}
+finally { Directory.Delete(minecraftVanillaFolder, true); }
+Console.WriteLine("Minecraft vanilla client translation tests passed.");
+
+var historyProfile = new K8850Profile();
+var editHistory = new K8850EditHistory();
+editHistory.Edit(historyProfile, "Type label", () => historyProfile.Labels["1:1"] = "J", "label:1:1");
+editHistory.Edit(historyProfile, "Type label", () => historyProfile.Labels["1:1"] = "Jetpack", "label:1:1");
+Check(editHistory.Undo(historyProfile) == "Type label" && historyProfile.Labels.Count == 0 &&
+    editHistory.UndoDescription == null, "K8850 history coalesces label typing");
+Check(editHistory.Redo(historyProfile) == "Type label" && historyProfile.Labels["1:1"] == "Jetpack",
+    "K8850 history redo restores label");
+editHistory.Edit(historyProfile, "Bulk edit", () => {
+    historyProfile.Bindings["1:1"] = "F13";
+    historyProfile.Bindings["2:1"] = "F14";
+    historyProfile.LayerNames[2] = "Machines";
+});
+Check(editHistory.Undo(historyProfile) == "Bulk edit" && historyProfile.Bindings.Count == 0 &&
+    historyProfile.LayerNames.Count == 0 && historyProfile.Labels["1:1"] == "Jetpack", "K8850 atomic bulk undo");
+Check(editHistory.Redo(historyProfile) == "Bulk edit" && historyProfile.Bindings.Count == 2 &&
+    historyProfile.LayerNames[2] == "Machines", "K8850 atomic bulk redo");
+editHistory.Undo(historyProfile);
+editHistory.Edit(historyProfile, "New edit", () => historyProfile.Bindings["1:1"] = "F24");
+Check(editHistory.RedoDescription == null, "K8850 new edit discards redo branch");
+editHistory.Edit(historyProfile, "No change", () => historyProfile.Bindings["1:1"] = "F24");
+Check(editHistory.UndoDescription == "New edit", "K8850 no-op edit ignored");
+var independentProfile = new K8850Profile();
+var independentHistory = new K8850EditHistory();
+Check(independentHistory.Undo(independentProfile) == null && independentProfile.Bindings.Count == 0,
+    "K8850 independent profile history");
+try
+{
+    editHistory.Edit(historyProfile, "Failed edit", () => {
+        historyProfile.Bindings["1:1"] = "A";
+        throw new InvalidOperationException("test rollback");
+    });
+    Check(false, "K8850 failed edit throws");
+}
+catch (InvalidOperationException ex) when (ex.Message == "test rollback") { }
+Check(historyProfile.Bindings["1:1"] == "F24" && editHistory.UndoDescription == "New edit",
+    "K8850 failed edit restores snapshot");
+var boundedHistory = new K8850EditHistory();
+var boundedProfile = new K8850Profile();
+for (int editIndex = 1; editIndex <= 110; editIndex++)
+    boundedHistory.Edit(boundedProfile, "Edit", () => boundedProfile.Labels["1:1"] = editIndex.ToString());
+int undoCount = 0;
+while (boundedHistory.Undo(boundedProfile) != null) undoCount++;
+Check(undoCount == 100 && boundedProfile.Labels["1:1"] == "10", "K8850 history bounded to 100 edits");
+Console.WriteLine("K8850 local edit history tests passed.");
+
+var visualMacro = K8850MacroSequence.Parse("Ctrl+C,Shift+F13,Enter");
+Check(visualMacro.TokenCount == 5 && visualMacro.Steps.Count == 3, "K8850 macro parses named chords");
+visualMacro.Move(2, 0);
+visualMacro.Insert(1, "International 1");
+visualMacro.Replace(2, "Ctrl+Shift+S");
+visualMacro.Remove(3);
+Check(visualMacro.Binding == "Enter,International 1,Ctrl+Shift+S" && visualMacro.TokenCount == 5,
+    "K8850 visual sequence editing and token count");
+Check(K8850Binding.Encode(1, 1, visualMacro.Binding)[6] == visualMacro.TokenCount, "Visual sequence matches wire encoder");
+var fullMacro = K8850MacroSequence.Parse(string.Join(",", Enumerable.Repeat("Ctrl+A", 9)));
+Check(fullMacro.TokenCount == 18, "K8850 visual macro exact token limit");
+K8850Reject<InvalidOperationException>(() => fullMacro.Insert(0, "A"), "K8850 macro overflow rejected");
+K8850Reject<InvalidOperationException>(() => fullMacro.Replace(0, "Ctrl+Shift+A"), "K8850 macro replacement overflow");
+Check(fullMacro.Steps.Count == 9 && fullMacro.Binding == string.Join(",", Enumerable.Repeat("Ctrl+A", 9)),
+    "Rejected macro edit preserves previous sequence");
+K8850Reject<FormatException>(() => K8850MacroSequence.Parse("Volume Up"), "K8850 macro rejects media");
+K8850Reject<FormatException>(() => K8850MacroSequence.Parse("Left Click"), "K8850 macro rejects mouse");
+K8850Reject<FormatException>(() => K8850MacroSequence.Parse("hex: 68"), "K8850 macro preserves raw assignments outside named editor");
+K8850Reject<FormatException>(() => visualMacro.Insert(0, "A,B"), "K8850 macro rejects multiple steps in one field");
+Console.WriteLine("K8850 visual macro sequence tests passed.");
+
+K8850Packet(K8850Binding.Encode(1,1,"Brightness Up"), (0,3),(1,0xfd),(2,1),(3,1),(4,2),(6,2),(9,0x6f));
+K8850Packet(K8850Binding.Encode(25,3,"Calculator"), (0,3),(1,0xfd),(2,25),(3,3),(4,2),(6,2),(9,0x92),(12,0x01));
+K8850Packet(K8850Binding.Encode(1,1,"Browser Back"), (0,3),(1,0xfd),(2,1),(3,1),(4,2),(6,2),(9,0x24),(12,0x02));
+K8850Packet(K8850Binding.Encode(1,1,"Mouse: Ctrl+Move -128 127"), (0,3),(1,0xfd),(2,1),(3,1),(4,3),(5,1),(6,4),(9,0xf1),(15,0x80),(18,0x7f));
+K8850Packet(K8850Binding.Encode(1,1,"Mouse: Alt+Wheel -3"), (0,3),(1,0xfd),(2,1),(3,1),(4,3),(5,1),(6,4),(9,0xf3),(21,0xfd));
+K8850Packet(K8850Binding.Encode(1,1,"Mouse: Shift+Left Click"), (0,3),(1,0xfd),(2,1),(3,1),(4,3),(5,1),(6,4),(9,0xf2),(12,1));
+foreach (string mouseBinding in new[] { "Left Click", "Right Click", "Middle Click", "Wheel Up", "Wheel Down",
+    "Mouse: Ctrl+Move -128 127", "Mouse: Alt+Wheel -3", "Mouse: Shift+Left Click" })
+{
+    Check(K8850MouseAction.TryParse(mouseBinding, out var parsedMouse), "Mouse action parsed");
+    Check(K8850Binding.Encode(2,3,parsedMouse.Binding).SequenceEqual(K8850Binding.Encode(2,3,mouseBinding)), "Mouse action round trip");
+}
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"Mouse: Move 128 0"), "Mouse overflow rejected");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"Mouse: Ctrl+Alt+Left Click"), "Multiple mouse modifiers rejected");
+K8850Reject<ArgumentException>(() => K8850Binding.Encode(1,1,"Mouse: Move 0 0"), "Zero movement rejected");
+K8850Reject<ArgumentException>(() => K8850Binding.Encode(1,1,"Mouse: Wheel 0"), "Zero scroll rejected");
+Console.WriteLine("K8850 expanded multimedia and mouse action tests passed.");
+
+var readInit = K8850ReadbackProtocol.Initialize();
+Check(readInit.Length == 65 && readInit.Take(4).SequenceEqual(new byte[] {3,0xfb,0xfb,0xfb}) &&
+    readInit.Skip(4).All(x => x == 0), "K8850 readback initialization zero padding");
+for (int readLayer = 1; readLayer <= 3; readLayer++)
+{
+    var query = K8850ReadbackProtocol.RequestLayer(readLayer);
+    Check(query.Length == 65 && query.Take(5).SequenceEqual(new byte[] {3,0xfa,0x19,0,(byte)readLayer}) &&
+        query.Skip(5).All(x => x == 0), "K8850 captured layer query");
+}
+var readIdentity = new byte[65];
+new byte[] {3,0xfb,0x10,3,0x0a}.CopyTo(readIdentity,0);
+Check(K8850ReadbackProtocol.IsExpectedIdentity(readIdentity), "K8850 captured identity");
+readIdentity[2] = 12;
+Check(!K8850ReadbackProtocol.IsExpectedIdentity(readIdentity), "K8850 rejects other identity");
+var readAssignment = new byte[65];
+new byte[] {3,0xfa,1,1,1,0,1,0,0,0x68}.CopyTo(readAssignment,0);
+Check(K8850ReadbackProtocol.ValidateAssignment(readAssignment,1) == 1, "K8850 captured F13 response");
+K8850Reject<InvalidDataException>(() => K8850ReadbackProtocol.ValidateAssignment(readAssignment,2), "Reject wrong readback layer");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850ReadbackProtocol.RequestLayer(4), "Reject unsupported layer query");
+Console.WriteLine("K8850 captured readback protocol tests passed.");
+
+byte[] AsReadback(byte[] packet, byte flag = 0)
+{
+    var result = new byte[65];
+    packet.CopyTo(result, 0);
+    result[1] = 0xfa;
+    result[5] = flag;
+    return result;
+}
+foreach (string binding in new[] { "F13", "A,D,B,B,B,B,E", "Ctrl+F13", "Alt+International 1",
+    "Volume Down", "Volume Up", "Calculator", "N", "Z", "M", "hex: 2D" })
+{
+    var raw = AsReadback(K8850Binding.Encode(1, 1, binding));
+    var decoded = K8850ReadbackDecoder.Decode(raw);
+    Check(decoded.Binding != null && K8850ReadbackDecoder.Equivalent(decoded, binding),
+        "K8850 readback payload round trip: " + binding);
+    raw[5] = 1;
+    var flagged = K8850ReadbackDecoder.Decode(raw);
+    Check(flagged.Binding != null && flagged.Note.Contains("flag 1"), "K8850 unknown flag disclosed");
+}
+var timedReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
+timedReadback[8] = 50;
+Check(K8850ReadbackDecoder.Decode(timedReadback).Binding == "A@50", "K8850 supported timing preserved");
+var unknownReadback = AsReadback(K8850Binding.Encode(1, 1, "A"));
+unknownReadback[63] = 1;
+Check(K8850ReadbackDecoder.Decode(unknownReadback).Binding == null, "K8850 unknown tail not silently discarded");
+Console.WriteLine("K8850 readback decoder tests passed.");
+
+foreach (string mouseReadbackBinding in new[] { "Left Click", "Right Click", "Middle Click", "Wheel Up", "Wheel Down",
+    "Mouse: Ctrl+Move -128 127", "Mouse: Alt+Wheel -3", "Mouse: Shift+Left Click" })
+{
+    var rawMouse = AsReadback(K8850Binding.Encode(4, 2, mouseReadbackBinding), 1);
+    var decodedMouse = K8850ReadbackDecoder.Decode(rawMouse);
+    Check(decodedMouse.Binding != null && K8850ReadbackDecoder.Equivalent(decodedMouse, mouseReadbackBinding),
+        "K8850 mouse readback payload round trip: " + mouseReadbackBinding);
+    rawMouse[5] = 0;
+    Check(K8850ReadbackDecoder.Decode(rawMouse).Binding == null, "K8850 unexpected mouse header rejected");
+}
+var unsupportedMouse = AsReadback(K8850Binding.Encode(4, 2, "Left Click"), 1);
+unsupportedMouse[15] = 10;
+Check(K8850ReadbackDecoder.Decode(unsupportedMouse).Binding == null, "K8850 mixed mouse actions not silently imported");
+var unknownMouseTail = AsReadback(K8850Binding.Encode(4, 2, "Wheel Up"), 1);
+unknownMouseTail[63] = 1;
+Check(K8850ReadbackDecoder.Decode(unknownMouseTail).Binding == null, "K8850 unknown mouse data not silently imported");
+Check(!K8850ReadbackDecoder.Equivalent(K8850ReadbackDecoder.Decode(
+    AsReadback(K8850Binding.Encode(4, 2, "Wheel Up"), 1)), "Wheel Down"), "K8850 changed mouse binding detected");
+Console.WriteLine("K8850 mouse readback decoder tests passed.");
+
+var timedMacroPacket = K8850Binding.Encode(1, 1, "A@500,Ctrl+B@1000,Enter");
+K8850Packet(timedMacroPacket, (0,3),(1,0xfd),(2,1),(3,1),(4,1),(6,4),
+    (7,1),(8,0xf4),(9,4),(10,0),(11,0),(12,0xf1),(13,3),(14,0xe8),(15,5),(18,0x28));
+Check(K8850Binding.Encode(1,1,"A@0,Ctrl+B@0").SequenceEqual(K8850Binding.Encode(1,1,"A,Ctrl+B")),
+    "Zero delay preserves legacy encoding");
+var decodedTimed = K8850ReadbackDecoder.Decode(AsReadback(timedMacroPacket));
+Check(decodedTimed.Binding == "A@500,Ctrl+B@1000,Enter" &&
+    K8850ReadbackDecoder.Equivalent(decodedTimed, decodedTimed.Binding), "Timed macro readback round trip");
+var timedSequence = K8850MacroSequence.Parse("A@500,Ctrl+B@1000,Enter");
+timedSequence.Move(0, 2);
+Check(timedSequence.TokenCount == 4 && timedSequence.Binding == "Ctrl+B@1000,Enter,A@500", "Timing moves with step");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A@6001"), "Excessive delay rejected");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A@-1"), "Negative delay rejected");
+K8850Reject<FormatException>(() => K8850Binding.Encode(1,1,"A@50@100"), "Malformed delay rejected");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.TimedKeyboard(1,1,new byte[]{0xf1,4},new int[]{1,0}),
+    "Modifier delay rejected");
+var badTimed = AsReadback(timedMacroPacket);
+badTimed[7] = 0xff;
+Check(K8850ReadbackDecoder.Decode(badTimed).Binding == null, "Unbounded readback delay rejected");
+badTimed = AsReadback(timedMacroPacket);
+badTimed[11] = 1;
+Check(K8850ReadbackDecoder.Decode(badTimed).Binding == null, "Unknown modifier timing rejected");
+Console.WriteLine("K8850 experimental timing tests passed.");
+
+var capturedRgb = Convert.FromHexString("8B00000000FFFFFF3000008B00FFFF0000FF8000808B0000FFA500FFFF967DFF00008B8B228B22FF00FFFF6666FFC864");
+var rgbReport = K8850Protocol.Lighting(1, 1, capturedRgb);
+Check(rgbReport.Length == 65 && rgbReport.SequenceEqual(Convert.FromHexString(
+    "03FEB000018B00000000FFFFFF3000008B00FFFF0000FF8000808B0000FFA500FFFF967DFF00008B8B228B22FF00FFFF6666FFC864000000000000000000000000")),
+    "K8850 RGB matches entire captured layer 1 packet");
+Check(K8850Protocol.Lighting(3,0,capturedRgb)[3] == 2, "RGB zero-based layer on wire");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Lighting(4,0,capturedRgb), "Unsupported RGB layer");
+K8850Reject<ArgumentOutOfRangeException>(() => K8850Protocol.Lighting(1,6,capturedRgb), "Invalid RGB mode");
+K8850Reject<ArgumentException>(() => K8850Protocol.Lighting(1,0,new byte[47]), "Invalid RGB payload length");
+Console.WriteLine("K8850 captured RGB packet tests passed.");
+
+var profileTestDir = Path.Combine(Path.GetTempPath(), "G13Reborn-K8850-" + Guid.NewGuid().ToString("N"));
+try
+{
+    var profileTestPath = Path.Combine(profileTestDir, "profiles.json");
+    var storeTest = K8850Profiles.LoadFrom(profileTestPath);
+    Check(storeTest.Active == "Default" && storeTest.Profiles.Count == 1, "K8850 absent file creates default");
+    storeTest.Profiles[0].Bindings["1:1"] = "A@1000,B";
+    storeTest.Profiles[0].Bindings["4:25"] = "Legacy unfinished draft";
+    storeTest.SaveTo(profileTestPath);
+    string originalProfile = File.ReadAllText(profileTestPath);
+    storeTest.Profiles[0].Bindings["1:1"] = "F13";
+    storeTest.SaveTo(profileTestPath);
+    Check(File.ReadAllText(profileTestPath + ".bak") == originalProfile, "K8850 previous-save backup");
+    var reloadedStore = K8850Profiles.LoadFrom(profileTestPath);
+    Check(reloadedStore.Profiles[0].Bindings["1:1"] == "F13" &&
+        reloadedStore.Profiles[0].Bindings["4:25"] == "Legacy unfinished draft",
+        "K8850 reload preserves current and legacy local drafts");
+    Check(K8850Profiles.ParseSlot("3:25") == (3,25), "K8850 valid slot boundary");
+    foreach (var badSlot in new[] { "01:1", "1:01", "0:1", "17:1", "1:26", "1:0", "1:2:3", "abc", " 1:1" })
+        K8850Reject<InvalidDataException>(() => K8850Profiles.ParseSlot(badSlot), "K8850 rejects malformed slot " + badSlot);
+    string latestProfile = File.ReadAllText(profileTestPath);
+    storeTest.Profiles[0].Bindings["1:26"] = "B";
+    K8850Reject<InvalidDataException>(() => storeTest.SaveTo(profileTestPath), "Invalid store rejected before replacement");
+    Check(File.ReadAllText(profileTestPath) == latestProfile, "Invalid store does not replace good file");
+    File.WriteAllText(profileTestPath, "{ broken");
+    K8850Reject<InvalidDataException>(() => K8850Profiles.LoadFrom(profileTestPath), "Corrupt K8850 store rejected");
+    Check(File.ReadAllText(profileTestPath) == "{ broken" && File.ReadAllText(profileTestPath + ".bak") == originalProfile,
+        "Corrupt store and backup remain untouched");
+    File.WriteAllText(profileTestPath, """{"Profiles":[],"Active":"Default"}""");
+    K8850Reject<InvalidDataException>(() => K8850Profiles.LoadFrom(profileTestPath), "Empty K8850 store rejected");
+}
+finally
+{
+    if (Directory.Exists(profileTestDir)) Directory.Delete(profileTestDir, true);
+}
+Console.WriteLine("K8850 profile storage safety tests passed.");

@@ -100,13 +100,20 @@ internal sealed class K8850Dialog : Form
         public override string ToString() => $"K8850 — {Device.OutputLength} bytes — {Device.Path}";
     }
 
-    public K8850Dialog()
+    public K8850Dialog(bool embedded = false)
     {
         Text = "K8850 Macropad — experimental";
         Size = new Size(1000, 700);
         MinimumSize = new Size(720, 520);
         StartPosition = FormStartPosition.CenterParent;
-        WindowPlacement.Attach(this, "k8850");
+        if (embedded)
+        {
+            TopLevel = false;
+            FormBorderStyle = FormBorderStyle.None;
+            Dock = DockStyle.Fill;
+            MinimumSize = Size.Empty;
+        }
+        else WindowPlacement.Attach(this, "k8850");
         var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
             WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
         Controls.Add(root);
@@ -402,13 +409,27 @@ internal sealed class K8850Dialog : Form
         };
         ReloadProfiles();
         _devices.SelectedIndexChanged += (_, _) => RefreshLabels();
-        FormClosing += (_, e) => { if (_busy) { e.Cancel = true; return; } try { Save(); } catch (Exception ex) { e.Cancel = true; MessageBox.Show(this, ex.Message); } };
+        FormClosing += (_, e) => { if (!TrySaveForWorkspaceClose()) e.Cancel = true; };
         RefreshDevices();
         if (!string.IsNullOrWhiteSpace(_store.MinecraftOptionsPath))
         {
             try { RefreshMinecraftBindings(); }
             catch (Exception ex) { MarkMinecraftStale(ex.Message); }
         }
+    }
+
+    internal bool IsBusy => _busy;
+
+    internal bool TrySaveForWorkspaceClose()
+    {
+        if (_busy) return false;
+        try { Save(); return true; }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "K8850 profiles"); return false; }
+    }
+
+    internal void RefreshWorkspaceDevices()
+    {
+        if (!_busy) RefreshDevices();
     }
 
     private void SelectMinecraftOptions()
@@ -1373,12 +1394,15 @@ internal sealed class K8850Dialog : Form
 
     private void RefreshDevices()
     {
+        string? previous = (_devices.SelectedItem as Choice)?.Device.Path;
         _lastRead.Clear();
         _devices.Items.Clear();
         try
         {
             foreach (var device in K8850Device.Discover()) _devices.Items.Add(new Choice(device));
-            if (_devices.Items.Count == 1) _devices.SelectedIndex = 0;
+            var selected = _devices.Items.Cast<Choice>().FirstOrDefault(c => c.Device.Path.Equals(previous, StringComparison.OrdinalIgnoreCase));
+            if (selected != null) _devices.SelectedItem = selected;
+            else if (_devices.Items.Count == 1) _devices.SelectedIndex = 0;
             _status.Text = $"Found {_devices.Items.Count} configuration interface(s). No device data written.";
         }
         catch (Exception ex) { _status.Text = ex.Message; }

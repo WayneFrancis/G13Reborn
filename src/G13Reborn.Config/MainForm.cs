@@ -80,7 +80,8 @@ public sealed class MainForm : Form
     private readonly Dictionary<DeviceFamily, Button> _deviceNavigation = new();
     private readonly Dictionary<DeviceFamily, Label> _deviceAvailability = new();
     private readonly Label _scanStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
-    private readonly Label _forwardingStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
+    private readonly Label _forwardingStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0), Text = "Stopped" };
+    private readonly Label _capabilitySummary = new() { AutoSize = true, MaximumSize = new Size(174, 0) };
     private Control? _g13Workspace;
     private K8850Dialog? _k8850Workspace;
     private DeviceFamily _selectedFamily = DeviceFamily.LogitechG13;
@@ -395,6 +396,9 @@ public sealed class MainForm : Form
         var goToG13 = new LinkLabel { Text = "Open forwarding controls", AutoSize = true };
         goToG13.LinkClicked += (_, _) => SelectWorkspace(DeviceFamily.LogitechG13);
         sidebar.Controls.Add(goToG13);
+        sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
+            ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
+        sidebar.Controls.Add(_capabilitySummary);
         shell.Controls.Add(sidebar, 0, 0);
         shell.Controls.Add(_workspace, 1, 0);
         Controls.Add(shell);
@@ -447,7 +451,17 @@ public sealed class MainForm : Form
             button.ForeColor = selected ? SystemColors.HighlightText : SystemColors.ControlText;
             button.FlatAppearance.BorderColor = selected ? SystemColors.Highlight : SystemColors.ControlDark;
         }
-        Text = "G13Reborn — " + DeviceWorkspaceCatalog.Describe(family).Name;
+        var descriptor = DeviceWorkspaceCatalog.Describe(family);
+        _capabilitySummary.Text = string.Join(Environment.NewLine, new[]
+        {
+            descriptor.Supports(DeviceCapability.HostForwarding) ? "Host input forwarding" : "On-device assignments",
+            descriptor.Supports(DeviceCapability.AnalogAxes) ? "Analog thumbstick" : "",
+            descriptor.Supports(DeviceCapability.AssignmentReadback) ? "Assignment readback" : "",
+            descriptor.Supports(DeviceCapability.Lcd) ? "LCD and mode LEDs" : "",
+            $"{descriptor.LayerCount} mapping layers",
+            descriptor.ExperimentalCapabilities.HasFlag(DeviceCapability.Rgb) ? "RGB: experimental" : ""
+        }.Where(x => x.Length != 0));
+        Text = "G13Reborn — " + descriptor.Name;
     }
 
     private static Label TextLabel(string text) => new()
@@ -881,11 +895,14 @@ public sealed class MainForm : Form
         if (_running) return;
         try
         {
+            string? previous = (_devices.SelectedItem as DeviceChoice)?.Info.Path;
             _devices.Items.Clear();
             foreach (var device in G13DeviceDiscovery.Enumerate()
                 .Where(i => i.InputReportLength > 0))
                 _devices.Items.Add(new DeviceChoice(device));
-            if (_devices.Items.Count > 0) _devices.SelectedIndex = 0;
+            var selected = _devices.Items.Cast<DeviceChoice>().FirstOrDefault(c => c.Info.Path.Equals(previous, StringComparison.OrdinalIgnoreCase));
+            if (selected != null) _devices.SelectedItem = selected;
+            else if (_devices.Items.Count > 0) _devices.SelectedIndex = 0;
             _status.Text = _devices.Items.Count == 0
                 ? "No readable G13 HID interface detected."
                 : "G13 interface detected. Select outputs and click Start forwarding.";
@@ -1462,6 +1479,12 @@ public sealed class MainForm : Form
     {
         // An embedded editor does not own the application lifetime. Save it
         // explicitly and refuse to dispose it during an in-flight hardware operation.
+        if (_k8850Workspace?.IsBusy == true)
+        {
+            MessageBox.Show(this, "Finish the K8850 hardware operation before closing.");
+            e.Cancel = true;
+            return;
+        }
         if (_k8850Workspace != null && !_k8850Workspace.TrySaveForWorkspaceClose())
         {
             e.Cancel = true;

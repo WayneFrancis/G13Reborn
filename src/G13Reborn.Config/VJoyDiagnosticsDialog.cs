@@ -55,6 +55,8 @@ internal sealed class VJoyDiagnosticsDialog : Form
                 3 => "Missing", 4 => "Unknown", _ => Value(result.DeviceStatus)
             }}");
             report.AppendLine($"X axis: {Value(result.XAxis)}; Y axis: {Value(result.YAxis)}; Buttons: {Value(result.Buttons)}");
+            if (result.Buttons is >= 0 and < 32)
+                report.AppendLine($"Note: only {result.Buttons} virtual buttons are configured. Assignments above this count cannot work. Configure up to 32 buttons in vJoyConf if needed.");
             if (result.Error != null) report.AppendLine("API error: " + result.Error);
             report.AppendLine();
             report.AppendLine("Windows driver and Plug and Play status:");
@@ -88,6 +90,7 @@ internal sealed class VJoyDiagnosticsDialog : Form
         // Built-in Windows PowerShell, fixed read-only script. No user input is interpolated.
         const string script = """
             $ErrorActionPreference = 'Continue'
+            $ProgressPreference = 'SilentlyContinue'
             'Kernel service:'
             sc.exe query vjoy
             'Installed driver file:'

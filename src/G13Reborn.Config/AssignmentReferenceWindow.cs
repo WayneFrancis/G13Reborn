@@ -8,7 +8,7 @@ internal sealed class AssignmentReferenceWindow : Form
 {
     private readonly Func<bool, int, ReferenceSnapshot> _snapshot;
     private readonly ComboBox _device = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155 };
-    private readonly ComboBox _layer = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
+    private readonly ComboBox _layer = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 135 };
     private readonly CheckBox _alwaysOnTop = new() { Text = "Always on top", AutoSize = true };
     private readonly CheckBox _hideEmpty = new() { Text = "Assigned only", AutoSize = true, Checked = true };
     private readonly Label _heading = new() { Dock = DockStyle.Top, Height = 32, Padding = new Padding(6), Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
@@ -33,7 +33,7 @@ internal sealed class AssignmentReferenceWindow : Form
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(5) };
         _device.Items.AddRange(new object[] { "Logitech G13", "K8850" });
         _device.SelectedIndex = k8850 ? 1 : 0;
-        _layer.Items.AddRange(new object[] { "Follow active", "Layer 1", "Layer 2", "Layer 3" });
+        _layer.Items.AddRange(new object[] { "Follow active/editor", "Layer 1", "Layer 2", "Layer 3" });
         _layer.SelectedIndex = 0;
         header.Controls.AddRange(new Control[] { _device, _layer, _alwaysOnTop, _hideEmpty });
         _grid.Columns.Add("Control", "Control");
@@ -63,10 +63,6 @@ internal sealed class AssignmentReferenceWindow : Form
         try
         {
             bool k8850 = _device.SelectedIndex == 1;
-            if (k8850 && _layer.Items[0]?.ToString() != "Editor layer")
-                _layer.Items[0] = "Editor layer";
-            else if (!k8850 && _layer.Items[0]?.ToString() != "Follow active")
-                _layer.Items[0] = "Follow active";
             int layer = Math.Max(0, _layer.SelectedIndex);
             var next = _snapshot(k8850, layer);
             bool hide = _hideEmpty.Checked;

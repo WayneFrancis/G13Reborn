@@ -6,7 +6,7 @@ A replacement configuration and input-routing application for the Logitech G13 A
 
 The left sidebar lists supported device families, reports the result of the last read-only HID scan, and lets you switch between Logitech G13 and K8850 without closing either editor. **Refresh devices** updates the inventory and available interfaces. The family list is not a count of physical devices; the device-specific selector remains authoritative for selecting a particular HID interface.
 
-G13 forwarding can remain active when viewing K8850; its status remains visible in the sidebar. Select Logitech G13 to access Stop / release. K8850 assignments remain hardware-stored and are never automatically uploaded when switching pages. The K8850 workspace is loaded on first selection, retains local edits and undo history during page switches, and saves on normal application close. Switching away or closing during a K8850 hardware operation is blocked.
+G13 forwarding can remain active when viewing K8850; its status remains visible in the sidebar. Use **Start forwarding** and **Stop / release** in the sidebar from either device page. Starting is blocked during an in-flight K8850 hardware operation; stopping remains available. K8850 assignments remain hardware-stored and are never automatically uploaded when switching pages. The K8850 workspace is loaded on first selection, retains local edits and undo history during page switches, and saves on normal application close. Switching away or closing during a K8850 hardware operation is blocked.
 
 Family capabilities are described by a common catalog; firmware-specific validation and protocols remain in the existing device implementations. K8850 RGB is experimental, not a detected physical capability.
 

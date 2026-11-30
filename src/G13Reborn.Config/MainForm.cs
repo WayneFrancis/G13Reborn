@@ -550,9 +550,9 @@ public sealed class MainForm : Form
         finally { _loading = false; }
     }
 
-    private Dictionary<int, ButtonAction> ReadGridBindings()
+    private Dictionary<int, ButtonAction> ReadGridBindings(bool commitEdit = true)
     {
-        _grid.EndEdit();
+        if (commitEdit) _grid.EndEdit();
         var result = new Dictionary<int, ButtonAction>();
         foreach (DataGridViewRow row in _grid.Rows)
         {
@@ -1042,7 +1042,7 @@ public sealed class MainForm : Form
         if (active != null)
             bindings = layer switch { 2 => active.M2Buttons, 3 => active.M3Buttons, _ => active.Buttons };
         else if (layer == _editingLayer)
-            bindings = ReadGridBindings();
+            bindings = ReadGridBindings(commitEdit: false);
         else
             bindings = _pendingLayerMaps.GetValueOrDefault(layer) ?? new Dictionary<int, ButtonAction>();
         var rows = G13ButtonMappings.PhysicalButtons.Select(button =>

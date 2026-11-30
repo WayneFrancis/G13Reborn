@@ -24,6 +24,7 @@ public sealed class VJoyDevice : IDisposable
     // class behind. The OS unloads the module at process exit.
     private static readonly object LibraryGate = new();
     private static IntPtr s_library;
+    private static string? s_libraryPath;
 
     private readonly uint _id;
     private IntPtr _dll;
@@ -98,7 +99,7 @@ public sealed class VJoyDevice : IDisposable
         _setButton = Get<SetButton>("SetBtn");
 
         if (!_enabled())
-            throw new InvalidOperationException("vJoy is installed but its driver is disabled.");
+            throw new InvalidOperationException("The vJoy interface cannot communicate with an enabled driver. Open vJoy diagnostics to check the Windows device, driver and DLL.");
 
         int status = _status(id);
         if (status != 1) // VJD_STAT_FREE
@@ -157,6 +158,57 @@ public sealed class VJoyDevice : IDisposable
             if (s_library == IntPtr.Zero)
                 s_library = LoadInterface();
             return s_library;
+        }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate short GetVersion();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool DriverMatch(out ushort dllVersion, out ushort driverVersion);
+
+    /// <summary>Read the same interface used by forwarding, without acquiring or resetting a device.
+    /// Call on the UI thread while forwarding is stopped.</summary>
+    public static VJoyInterfaceDiagnostic Diagnose(uint deviceId = 1)
+    {
+        string? path = null;
+        bool? enabled = null, match = null, x = null, y = null;
+        ushort? dllVersion = null, driverVersion = null;
+        int? status = null, buttons = null;
+        try
+        {
+            if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
+                throw new PlatformNotSupportedException("vJoy requires a 64-bit Windows process.");
+            if (deviceId is < 1 or > 16) throw new ArgumentOutOfRangeException(nameof(deviceId));
+            IntPtr library = GetProcessLibrary();
+            path = s_libraryPath;
+            T Export<T>(string name) where T : Delegate =>
+                Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name));
+            enabled = Export<BoolNoArgs>("vJoyEnabled")();
+            status = Export<Status>("GetVJDStatus")(deviceId);
+            if (NativeLibrary.TryGetExport(library, "DriverMatch", out IntPtr address))
+            {
+                match = Marshal.GetDelegateForFunctionPointer<DriverMatch>(address)(out ushort dll, out ushort driver);
+                dllVersion = dll == 0 ? null : dll;
+                driverVersion = driver == 0 ? null : driver;
+            }
+            else if (NativeLibrary.TryGetExport(library, "GetvJoyVersion", out address))
+            {
+                ushort driver = unchecked((ushort)Marshal.GetDelegateForFunctionPointer<GetVersion>(address)());
+                driverVersion = driver == 0 ? null : driver;
+            }
+            if (enabled == true && status is 0 or 1 or 2)
+            {
+                x = Export<AxisExists>("GetVJDAxisExist")(deviceId, HidUsageX);
+                y = Export<AxisExists>("GetVJDAxisExist")(deviceId, HidUsageY);
+                buttons = Export<GetButtonCount>("GetVJDButtonNumber")(deviceId);
+            }
+            return new(path, enabled, dllVersion, driverVersion, match, status, x, y, buttons, null);
+        }
+        catch (Exception ex)
+        {
+            return new(path, enabled, dllVersion, driverVersion, match, status, x, y, buttons, ex.Message);
         }
     }
 
@@ -276,15 +328,25 @@ public sealed class VJoyDevice : IDisposable
         foreach (string path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (File.Exists(path) && NativeLibrary.TryLoad(path, out IntPtr loaded))
+            {
+                s_libraryPath = path;
                 return loaded;
+            }
         }
 
         // Also support a DLL on PATH if installed to a custom directory.
         if (NativeLibrary.TryLoad("vJoyInterface.dll", out IntPtr fallback))
+        {
+            s_libraryPath = "vJoyInterface.dll (system DLL search)";
             return fallback;
+        }
 
         throw new DllNotFoundException(
             "vJoyInterface.dll (64-bit) was not found. Install a supported vJoy " +
             "release or set VJOY_INTERFACE_DLL to its full path, then restart G13Reborn.");
     }
 }
+
+public sealed record VJoyInterfaceDiagnostic(string? LibraryPath, bool? Enabled, ushort? DllVersion,
+    ushort? DriverVersion, bool? DriverMatch, int? DeviceStatus, bool? XAxis, bool? YAxis,
+    int? Buttons, string? Error);

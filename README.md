@@ -70,11 +70,17 @@ The physical G13's analog X/Y thumbstick is readable through the existing Window
 - Edit profiles with names, a per-key action table, 0-30% analog deadzone and Y-axis inversion.
 - Assign any G-key or thumb button to: Disabled (`None`), a **keyboard chord** such as `Ctrl+Shift+F1`, held left/right/middle **mouse button**, single-step wheel up/down, a **vJoy button 1-32**, or a **named macro**.
 - A held physical button holds its keyboard/mouse target down; releasing it releases the corresponding input. Shared modifier keys stay pressed until the last mapped control is released. Mouse-wheel steps trigger only on a new press, not on every HID report.
-- Separate **opt-in** checkboxes for native keyboard/mouse input and vJoy input. When forwarding stops or the G13 disconnects, the application attempts to release all injected keys/buttons and reset the virtual joystick.
+- Separate **Keyboard & mouse output** and **Virtual joystick output** checkboxes, enabled by default and remembered between sessions. Forwarding remains opt-in. When forwarding stops or the G13 disconnects, the application attempts to release all injected keys/buttons and reset the virtual joystick.
 - Create, clone, delete and manually select profiles. Optionally associate executable file names (e.g. `notepad.exe`) with profiles and enable automatic switching based on the foreground application's process name. The selected profile is the fallback whenever no association matches.
 - Profiles persist in `%LOCALAPPDATA%\G13Reborn\profiles.json`. This is separate from the earlier diagnostics-only `button-mappings.json`.
 
 **G13Reborn.Diagnostics** — retains HID discovery, read-only report capture, button-bit inspection, and earlier vJoy tests. Use it to troubleshoot the device; don't leave it forwarding simultaneously with the Config app.
+
+## G13 output preferences and Logitech Gaming Software
+
+Keyboard/mouse output (including macros) and virtual joystick output default to enabled. Choices are saved independently of profiles in `%LOCALAPPDATA%\G13Reborn\forwarding-output.json`. Disable either output for testing or when not needed; forwarding never starts automatically. Before starting, the app warns about mapped actions in the selected profile and eligible automatic-switch profiles that cannot execute with the chosen outputs. Enabled mapping layers are included; dormant layers and reserved layer selectors are excluded. The analog thumbstick is also unavailable when virtual joystick output is off.
+
+The workspace checks for the legacy Logitech Gaming Software process `LCore.exe` on startup, every three seconds and immediately before forwarding. A persistent sidebar warning appears if detected, including if LGS starts during forwarding. Starting with LGS running requires explicit confirmation (default No); exit LGS from its notification-area icon to prevent duplicate input and macros. G13Reborn never kills or changes Logitech processes. Process-name detection is best effort and does not prove that LGS is actually emitting input or detect every possible competing input utility.
 
 ## Run the configuration app
 
@@ -86,10 +92,10 @@ git pull
 dotnet run --project src\G13Reborn.Config
 ```
 
-1. The first run creates an in-memory **Default** profile. By default G1-G22 map to vJoy buttons 1-22, and the three thumb buttons map to 23-25. **No keyboard or mouse injection is enabled by default.**
+1. The first run creates an in-memory **Default** profile. By default G1-G22 map to vJoy buttons 1-22, and the three thumb buttons map to 23-25. Both output types are enabled by default, but **no forwarding starts until you click Start forwarding**.
 2. Configure Device 1 in vJoyConf with X/Y axes and 32 buttons, if you want vJoy output.
 3. Select a G13 HID interface in the Config app. Choose a profile and edit the mapping table. For a keyboard action, set **Output action = Keyboard** and **Parameter = Ctrl+F1** (or similar).
-4. Click **Save profile**, select the **Enable keyboard/mouse injection** and/or **Enable vJoy X/Y and buttons** checkboxes, then click **Start forwarding**.
+4. Click **Save profile**, select the **Keyboard & mouse output** and/or **Virtual joystick output** checkboxes, then click **Start forwarding**.
 5. Test in Notepad or `joy.cpl`. To edit mappings again, click **Stop / release** first.
 
 ### Important limitations
@@ -171,7 +177,7 @@ Macros belong to a named profile and are persisted in that profile's
    **Delay after (ms)**, from 0 to 60000.
 4. Click **Save macros**. In the main mapping grid, select **Macro** for
    the desired G-key and enter the macro's exact name in **Parameter**.
-5. Click **Save profile**. Tick **Enable keyboard/mouse injection**, then
+5. Click **Save profile**. Tick **Keyboard & mouse output**, then
    **Start forwarding**. For text macros, test in Notepad first.
 
 Only one macro is active at a time. A macro triggers on a fresh button press,

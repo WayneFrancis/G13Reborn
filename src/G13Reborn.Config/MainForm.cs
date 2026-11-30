@@ -35,8 +35,7 @@ public sealed class MainForm : Form
     {
         Text = "Input source...", AutoSize = true
     };
-    private readonly Button _start = new() { Text = "Start forwarding", Width = 174, Height = 32 };
-    private readonly Button _stop = new() { Text = "Stop / release", Width = 174, Height = 32 };
+    private readonly Button _forwardingButton = new() { Text = "Start forwarding", Width = 174, Height = 32 };
     private readonly CheckBox _keyboardMouse = new()
     {
         Text = "Keyboard & mouse output", AutoSize = true, Checked = true, UseMnemonic = false
@@ -88,6 +87,7 @@ public sealed class MainForm : Form
         ForeColor = Color.DarkRed, Visible = false };
     private DateTime _nextLgsPoll = DateTime.MinValue;
     private bool _startingForwarding;
+    private bool _stoppingForwarding;
     private Control? _g13Workspace;
     private K8850Dialog? _k8850Workspace;
     private DeviceFamily _selectedFamily = DeviceFamily.LogitechG13;
@@ -294,8 +294,12 @@ public sealed class MainForm : Form
             using var dialog = new RawInputDiagnosticDialog();
             dialog.ShowDialog(this);
         };
-        _start.Click += (_, _) => StartForwarding();
-        _stop.Click += async (_, _) => await StopForwardingAsync();
+        _forwardingButton.Click += async (_, _) =>
+        {
+            if (_startingForwarding || _stoppingForwarding) return;
+            if (_running) await StopForwardingAsync();
+            else StartForwarding();
+        };
         _deadzone.ValueChanged += (_, _) => MarkDirty();
         _invertY.CheckedChanged += (_, _) => MarkDirty();
         _autoSwitch.CheckedChanged += (_, _) => MarkDirty();
@@ -403,8 +407,7 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(new Label { Text = "G13 FORWARDING", AutoSize = true,
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
         sidebar.Controls.Add(_forwardingStatus);
-        sidebar.Controls.Add(_start);
-        sidebar.Controls.Add(_stop);
+        sidebar.Controls.Add(_forwardingButton);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
         sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
@@ -981,15 +984,16 @@ public sealed class MainForm : Form
 
     private void StartForwarding()
     {
-        if (_running || _startingForwarding) return;
+        if (_running || _startingForwarding || _stoppingForwarding) return;
         if (_k8850Workspace?.IsBusy == true)
         {
             MessageBox.Show(this, "Finish the K8850 hardware operation before starting G13 forwarding.");
             return;
         }
         _startingForwarding = true;
+        UpdateControlState();
         try { StartForwardingCore(); }
-        finally { _startingForwarding = false; }
+        finally { _startingForwarding = false; UpdateControlState(); }
     }
 
     private void StartForwardingCore()
@@ -1318,10 +1322,12 @@ public sealed class MainForm : Form
 
     private async Task StopForwardingAsync()
     {
-        if (!_running) return;
+        if (!_running || _stoppingForwarding) return;
+        _stoppingForwarding = true;
         Volatile.Write(ref _running, false);
-        _start.Enabled = false;
-        _stop.Enabled = false;
+        UpdateControlState();
+        try
+        {
         var cancellation = _cancellation;
         var reader = _reader;
         var readTask = _readTask;
@@ -1369,7 +1375,8 @@ public sealed class MainForm : Form
             _releaseGate.Clear();
         }
         _status.Text = "Stopped. All injected keys/buttons released.";
-        UpdateControlState();
+        }
+        finally { _stoppingForwarding = false; UpdateControlState(); }
     }
 
     private void RefreshStatus()
@@ -1402,7 +1409,8 @@ public sealed class MainForm : Form
             playingMacro = _playingMacro;
         }
         _activeProfileInfo.Text = "Active: " + activeName + activeLayerName;
-        _forwardingStatus.Text = _running ? "Running: " + activeName + activeLayerName : "Stopped";
+        _forwardingStatus.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
+            _running ? "Running: " + activeName + activeLayerName : "Stopped";
         if (_running)
         {
             MappingProfile? active;
@@ -1558,32 +1566,40 @@ public sealed class MainForm : Form
 
     private void UpdateControlState()
     {
-        _profiles.Enabled = !_running;
-        _addProfile.Enabled = !_running;
-        _deleteProfile.Enabled = !_running && _document.Profiles.Count > 1;
-        _saveProfile.Enabled = !_running;
-        _editMacros.Enabled = !_running;
-        _hardware.Enabled = !_running;
-        _autoSwitch.Enabled = !_running;
-        _associatedExecutables.Enabled = !_running;
-        _devices.Enabled = !_running;
-        _refresh.Enabled = !_running;
-        _keyboardMouse.Enabled = !_running;
-        _vJoyEnabled.Enabled = !_running;
-        _deadzone.Enabled = !_running;
-        _invertY.Enabled = !_running;
-        _useRgb.Enabled = !_running;
-        _pickRgb.Enabled = !_running;
-        _lcdStatus.Enabled = !_running;
-        _editLayer.Enabled = !_running && _enableLayers.Checked;
-        _enableLayers.Enabled = !_running;
-        _grid.ReadOnly = _running;
-        _start.Enabled = !_running && _devices.SelectedItem is not null;
-        _stop.Enabled = _running;
+        bool editable = !_running && !_startingForwarding && !_stoppingForwarding;
+        _profiles.Enabled = editable;
+        _addProfile.Enabled = editable;
+        _deleteProfile.Enabled = editable && _document.Profiles.Count > 1;
+        _saveProfile.Enabled = editable;
+        _editMacros.Enabled = editable;
+        _hardware.Enabled = editable;
+        _autoSwitch.Enabled = editable;
+        _associatedExecutables.Enabled = editable;
+        _devices.Enabled = editable;
+        _refresh.Enabled = editable;
+        _keyboardMouse.Enabled = editable;
+        _vJoyEnabled.Enabled = editable;
+        _deadzone.Enabled = editable;
+        _invertY.Enabled = editable;
+        _useRgb.Enabled = editable;
+        _pickRgb.Enabled = editable;
+        _lcdStatus.Enabled = editable;
+        _editLayer.Enabled = editable && _enableLayers.Checked;
+        _enableLayers.Enabled = editable;
+        _grid.ReadOnly = !editable;
+        _forwardingButton.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
+            _running ? "Stop / release" : "Start forwarding";
+        _forwardingButton.Enabled = !_startingForwarding && !_stoppingForwarding &&
+            (_running || _devices.SelectedItem is not null);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_startingForwarding || _stoppingForwarding)
+        {
+            e.Cancel = true;
+            return;
+        }
         // An embedded editor does not own the application lifetime. Save it
         // explicitly and refuse to dispose it during an in-flight hardware operation.
         if (_k8850Workspace?.IsBusy == true)

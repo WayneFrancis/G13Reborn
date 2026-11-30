@@ -6,7 +6,7 @@ A replacement configuration and input-routing application for the Logitech G13 A
 
 The left sidebar lists supported device families, reports the result of the last read-only HID scan, and lets you switch between Logitech G13 and K8850 without closing either editor. **Refresh devices** updates the inventory and available interfaces. The family list is not a count of physical devices; the device-specific selector remains authoritative for selecting a particular HID interface.
 
-G13 forwarding can remain active when viewing K8850; its status remains visible in the sidebar. Use **Start forwarding** and **Stop / release** in the sidebar from either device page. Starting is blocked during an in-flight K8850 hardware operation; stopping remains available. K8850 assignments remain hardware-stored and are never automatically uploaded when switching pages. The K8850 workspace is loaded on first selection, retains local edits and undo history during page switches, and saves on normal application close. Switching away or closing during a K8850 hardware operation is blocked.
+G13 forwarding can remain active when viewing K8850; its status remains visible in the sidebar. Use the shared sidebar's single **Start forwarding** / **Stop / release** button from either device page. It is disabled during start and stop transitions. Starting is blocked during an in-flight K8850 hardware operation; stopping remains available. K8850 assignments remain hardware-stored and are never automatically uploaded when switching pages. The K8850 workspace is loaded on first selection, retains local edits and undo history during page switches, and saves on normal application close. Switching away or closing during a K8850 hardware operation is blocked.
 
 Family capabilities are described by a common catalog; firmware-specific validation and protocols remain in the existing device implementations. K8850 RGB is experimental, not a detected physical capability.
 
@@ -705,3 +705,7 @@ dotnet run --project src/G13Reborn.VhfProbe -- --probe
 Do not enable Windows driver test-signing or alter Secure Boot on the
 primary gaming PC to run this prototype. See the native project
 notes for the build, security and verification requirements.
+
+### vJoy diagnostics
+
+While forwarding is stopped, select **vJoy diagnostics...** in the sidebar. The same report is offered if vJoy fails to open during Start. The report reads the loaded DLL, vJoy API versions and compatibility, device 1 ownership, axes and button count, Windows kernel service, driver file version, and matching PnP devices. Copy the report for troubleshooting or refresh it after changing Windows settings. No virtual controller is acquired or reset by diagnostics, and no elevated process or repair command is launched. Windows queries use the installed Windows PowerShell with a 20-second timeout; unavailable API values or query failures are shown rather than assumed to indicate a disabled device. If the actual vJoy device reports CM_PROB_DISABLED, the report includes manual Administrator PowerShell scan/enable guidance. Restart G13Reborn normally after repair. Do not substitute an example instance ID for the actual vJoy device ID.

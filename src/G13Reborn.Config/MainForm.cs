@@ -36,6 +36,7 @@ public sealed class MainForm : Form
         Text = "Input source...", AutoSize = true
     };
     private readonly Button _forwardingButton = new() { Text = "Start forwarding", Width = 174, Height = 32 };
+    private readonly Button _vJoyDiagnostics = new() { Text = "vJoy diagnostics...", Width = 174, Height = 30 };
     private readonly CheckBox _keyboardMouse = new()
     {
         Text = "Keyboard & mouse output", AutoSize = true, Checked = true, UseMnemonic = false
@@ -397,7 +398,7 @@ public sealed class MainForm : Form
         }
         var refresh = new Button { Text = "Refresh devices", Width = 174, AutoSize = false, Height = 30 };
         refresh.Click += (_, _) => {
-            if (_k8850Workspace?.IsBusy == true) return;
+            if (_k8850Workspace?.IsBusy == true || _startingForwarding || _stoppingForwarding) return;
             RefreshDevices();
             _k8850Workspace?.RefreshWorkspaceDevices();
             RefreshWorkspaceInventory();
@@ -408,6 +409,8 @@ public sealed class MainForm : Form
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
         sidebar.Controls.Add(_forwardingStatus);
         sidebar.Controls.Add(_forwardingButton);
+        _vJoyDiagnostics.Click += (_, _) => ShowVJoyDiagnostics();
+        sidebar.Controls.Add(_vJoyDiagnostics);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
         sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
@@ -982,6 +985,13 @@ public sealed class MainForm : Form
         return detected;
     }
 
+    private void ShowVJoyDiagnostics()
+    {
+        if (_running || _startingForwarding || _stoppingForwarding) return;
+        using var dialog = new VJoyDiagnosticsDialog();
+        dialog.ShowDialog(this);
+    }
+
     private void StartForwarding()
     {
         if (_running || _startingForwarding || _stoppingForwarding) return;
@@ -1045,7 +1055,22 @@ public sealed class MainForm : Form
             G13DeviceInfo? lcd = outputs.FirstOrDefault(x =>
                 x.OutputReportLength == G13HardwareReports.LcdReportLength);
             // Open vJoy first, so a driver failure never starts keyboard injection.
-            VJoyDevice? vjoy = _vJoyEnabled.Checked ? VJoyDevice.Open(1) : null;
+            VJoyDevice? vjoy = null;
+            if (_vJoyEnabled.Checked)
+            {
+                try { vjoy = VJoyDevice.Open(1); }
+                catch (Exception ex)
+                {
+                    _status.Text = "Could not start vJoy: " + ex.Message;
+                    if (MessageBox.Show(this, ex.Message + "\r\n\r\nOpen vJoy diagnostics?",
+                        "vJoy unavailable", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    {
+                        using var dialog = new VJoyDiagnosticsDialog();
+                        dialog.ShowDialog(this);
+                    }
+                    return;
+                }
+            }
             G13InputReader reader;
             try { reader = G13InputReader.Open(device.Info); }
             catch { vjoy?.Dispose(); throw; }
@@ -1328,53 +1353,53 @@ public sealed class MainForm : Form
         UpdateControlState();
         try
         {
-        var cancellation = _cancellation;
-        var reader = _reader;
-        var readTask = _readTask;
-        lock (_gate) CancelMacroLocked();
-        cancellation?.Cancel();
-        reader?.Dispose();
-        try
-        {
-            if (readTask is not null)
-                await readTask;
-        }
-        catch (Exception) { /* stopping / input errors are handled by the reader */ }
-        cancellation?.Dispose();
-        lock (_gate)
-        {
-            if (_engine is not null && _nativeOutputEnabled)
+            var cancellation = _cancellation;
+            var reader = _reader;
+            var readTask = _readTask;
+            lock (_gate) CancelMacroLocked();
+            cancellation?.Cancel();
+            reader?.Dispose();
+            try
             {
-                foreach (var command in _engine.ReleaseAll())
-                {
-                    try { _output.ApplyNormal(command); }
-                    catch { /* best effort on shutdown */ }
-                }
-                try { _output.ReleaseAll(); }
-                catch { /* best effort */ }
+                if (readTask is not null)
+                    await readTask;
             }
-            _vJoy?.Dispose();
-            _vJoy = null;
-            _engine = null;
-            _macroDetector = null;
-            _activeProfile = null;
-            _effectiveProfile = null;
-            _activeLayer = 1;
-            _layerSelector.Reset();
-            Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
-            _reader = null;
-            _rgbOutputDevice = null;
-            _lcdOutputDevice = null;
-            _lcdFailed = false;
-            _nextLcdWrite = DateTime.MinValue;
-            _layerLedWarningShown = false;
-            _readTask = null;
-            _cancellation = null;
-            _nativeOutputEnabled = false;
-            _lastReport = null;
-            _releaseGate.Clear();
-        }
-        _status.Text = "Stopped. All injected keys/buttons released.";
+            catch (Exception) { /* stopping / input errors are handled by the reader */ }
+            cancellation?.Dispose();
+            lock (_gate)
+            {
+                if (_engine is not null && _nativeOutputEnabled)
+                {
+                    foreach (var command in _engine.ReleaseAll())
+                    {
+                        try { _output.ApplyNormal(command); }
+                        catch { /* best effort on shutdown */ }
+                    }
+                    try { _output.ReleaseAll(); }
+                    catch { /* best effort */ }
+                }
+                _vJoy?.Dispose();
+                _vJoy = null;
+                _engine = null;
+                _macroDetector = null;
+                _activeProfile = null;
+                _effectiveProfile = null;
+                _activeLayer = 1;
+                _layerSelector.Reset();
+                Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
+                _reader = null;
+                _rgbOutputDevice = null;
+                _lcdOutputDevice = null;
+                _lcdFailed = false;
+                _nextLcdWrite = DateTime.MinValue;
+                _layerLedWarningShown = false;
+                _readTask = null;
+                _cancellation = null;
+                _nativeOutputEnabled = false;
+                _lastReport = null;
+                _releaseGate.Clear();
+            }
+            _status.Text = "Stopped. All injected keys/buttons released.";
         }
         finally { _stoppingForwarding = false; UpdateControlState(); }
     }
@@ -1589,6 +1614,7 @@ public sealed class MainForm : Form
         _grid.ReadOnly = !editable;
         _forwardingButton.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
             _running ? "Stop / release" : "Start forwarding";
+        _vJoyDiagnostics.Enabled = editable;
         _forwardingButton.Enabled = !_startingForwarding && !_stoppingForwarding &&
             (_running || _devices.SelectedItem is not null);
     }

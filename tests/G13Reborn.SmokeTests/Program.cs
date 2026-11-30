@@ -1915,3 +1915,27 @@ finally
     if (Directory.Exists(profileTestDir)) Directory.Delete(profileTestDir, true);
 }
 Console.WriteLine("K8850 profile storage safety tests passed.");
+
+var g13Family = DeviceWorkspaceCatalog.Describe(DeviceFamily.LogitechG13);
+var k8850Family = DeviceWorkspaceCatalog.Describe(DeviceFamily.K8850);
+Check(DeviceWorkspaceCatalog.Families.Count == 2 &&
+    g13Family.LayerCount == 3 && k8850Family.LayerCount == 3, "Workspace lists both three-layer device families");
+Check(g13Family.Supports(DeviceCapability.HostForwarding | DeviceCapability.AnalogAxes | DeviceCapability.Lcd) &&
+    !g13Family.Supports(DeviceCapability.HardwareAssignments), "Workspace G13 host-forwarding capabilities");
+Check(k8850Family.Supports(DeviceCapability.HardwareAssignments | DeviceCapability.AssignmentReadback | DeviceCapability.TimedMacros) &&
+    !k8850Family.Supports(DeviceCapability.HostForwarding | DeviceCapability.AnalogAxes) &&
+    !k8850Family.Supports(DeviceCapability.ActiveLayer) &&
+    !k8850Family.Supports(DeviceCapability.Rgb) &&
+    k8850Family.ExperimentalCapabilities.HasFlag(DeviceCapability.Rgb),
+    "Workspace K8850 capabilities distinguish experimental RGB and unknown active layer");
+var workspaceInventory = DeviceWorkspaceCatalog.Scan(() => 2, () => 0);
+Check(workspaceInventory[0].Detected && workspaceInventory[0].InterfaceCount == 2 &&
+    !workspaceInventory[1].Detected && workspaceInventory[1].InterfaceCount == 0,
+    "Workspace counts usable interfaces without inventing physical device counts");
+workspaceInventory = DeviceWorkspaceCatalog.Scan(() => throw new IOException("test G13 failure"), () => 1);
+Check(workspaceInventory[0].InterfaceCount == null && workspaceInventory[0].Error == "test G13 failure" &&
+    workspaceInventory[1].Detected, "Workspace discovery isolates family failures");
+workspaceInventory = DeviceWorkspaceCatalog.Scan(() => 0, () => -1);
+Check(workspaceInventory[1].Error != null && !workspaceInventory[1].Detected,
+    "Workspace rejects invalid interface counts");
+Console.WriteLine("Device workspace capability and inventory tests passed.");

@@ -119,7 +119,11 @@ internal static class WorkspaceBackup
     // except for upload history, which cannot establish the destination device state.
     private static byte[] ValidateAndPrepare(string name, byte[] bytes)
     {
-        using var doc = JsonDocument.Parse(bytes);
+        // Existing manually edited JSON may have a UTF-8 BOM, which the
+        // normal File.ReadAllText loaders strip. Preserve its original bytes.
+        int offset = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB &&
+            bytes[2] == 0xBF ? 3 : 0;
+        using var doc = JsonDocument.Parse(bytes.AsMemory(offset));
         var root = doc.RootElement;
         string json = root.GetRawText();
         switch (name)
@@ -189,6 +193,7 @@ internal static class WorkspaceBackup
         var names = plan.Files;
         var existed = new HashSet<string>(StringComparer.Ordinal);
         var changed = new List<string>();
+        var historical = new List<string>();
         // Never overwrite directories, including directory junctions, as files.
         foreach (string name in names)
         {
@@ -212,12 +217,24 @@ internal static class WorkspaceBackup
                 }
                 File.WriteAllBytes(Path.Combine(staging, name), plan.Content(name));
             }
+            // Preserve existing previous-save versions as well: a later normal
+            // profile save may replace them even though restore itself does not.
+            foreach (string name in names.Where(n => n is "profiles.json" or "k8850-profiles.json"))
+            {
+                string backupName = name + ".bak";
+                string backupPath = Path.Combine(directory, backupName);
+                RejectLink(backupPath);
+                if (!File.Exists(backupPath)) continue;
+                File.Copy(backupPath, Path.Combine(recovery, backupName));
+                historical.Add(backupName);
+            }
             // Retained even on success. Describes which files did not exist.
             File.WriteAllText(Path.Combine(recovery, "restore-recovery.json"),
                 JsonSerializer.Serialize(new
                 {
                     CreatedUtc = DateTimeOffset.UtcNow, TargetDirectory = directory,
                     PreviouslyPresent = existed.OrderBy(x => x).ToArray(),
+                    HistoricalBackups = historical.ToArray(),
                     PreviouslyAbsent = names.Where(x => !existed.Contains(x)).ToArray()
                 }, new JsonSerializerOptions { WriteIndented = true }));
             foreach (string name in names)
@@ -248,7 +265,7 @@ internal static class WorkspaceBackup
             throw new IOException("Restore failed. " +
                 (failures.Count == 0 ? "No completed replacement was left in place." :
                     "Rollback incomplete: " + string.Join("; ", failures)) +
-                " Recovery folder: " + recovery, ex);
+                " Cause: " + ex.Message + " Recovery folder: " + recovery, ex);
         }
         finally
         {

@@ -2020,7 +2020,8 @@ try
     File.WriteAllText(Path.Combine(destination, "k8850-window.json"), "absent in archive");
     string recovery = WorkspaceBackup.Restore(destination, plan);
     Check(File.ReadAllText(Path.Combine(recovery, "profiles.json")) == "original even if corrupt" &&
-        File.Exists(Path.Combine(recovery, "restore-recovery.json")), "Restore preserves originals and recovery manifest");
+        File.ReadAllText(Path.Combine(recovery, "profiles.json.bak")) == "previous save untouched" &&
+        File.Exists(Path.Combine(recovery, "restore-recovery.json")), "Restore preserves originals, historical backups and recovery manifest");
     Check(File.ReadAllText(Path.Combine(destination, "profiles.json")) == profilesJson &&
         File.ReadAllText(Path.Combine(destination, "profiles.json.bak")) == "previous save untouched" &&
         File.ReadAllText(Path.Combine(destination, "unknown.json")) == "untouched" &&
@@ -2052,6 +2053,59 @@ try
     try { WorkspaceBackup.Inspect(traversal); }
     catch (InvalidDataException) { traversalRejected = true; }
     Check(traversalRejected, "Reject unexpected archive paths without extraction");
+    string duplicateArchive = Path.Combine(workspaceFixture, "duplicate.zip");
+    using (var zip = System.IO.Compression.ZipFile.Open(duplicateArchive, System.IO.Compression.ZipArchiveMode.Create))
+    {
+        zip.CreateEntry("profiles.json");
+        zip.CreateEntry("profiles.json");
+    }
+    bool duplicateRejected = false;
+    try { WorkspaceBackup.Inspect(duplicateArchive); }
+    catch (InvalidDataException) { duplicateRejected = true; }
+    Check(duplicateRejected, "Duplicate archive entries rejected");
+
+    string futureArchive = Path.Combine(workspaceFixture, "future.zip");
+    using (var zip = System.IO.Compression.ZipFile.Open(futureArchive, System.IO.Compression.ZipArchiveMode.Create))
+    using (var writer = new StreamWriter(zip.CreateEntry("workspace-manifest.json").Open()))
+        writer.Write("""{"Format":"G13Reborn.WorkspaceBackup","Version":2,"Files":[]}""");
+    bool futureRejected = false;
+    try { WorkspaceBackup.Inspect(futureArchive); }
+    catch (InvalidDataException) { futureRejected = true; }
+    Check(futureRejected, "Unknown archive format version rejected");
+
+    // Windows sharing semantics give a deterministic late replacement failure:
+    // the target can be copied into recovery but cannot be replaced while open.
+    if (OperatingSystem.IsWindows())
+    {
+        string locked = Path.Combine(workspaceFixture, "locked");
+        Directory.CreateDirectory(locked);
+        string lockedProfiles = Path.Combine(locked, "profiles.json");
+        string lockedOutput = Path.Combine(locked, "forwarding-output.json");
+        File.WriteAllText(lockedProfiles, "locked original");
+        File.WriteAllText(lockedOutput, "earlier original");
+        using (var hold = new FileStream(lockedProfiles, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            bool lockedRejected = false;
+            try { WorkspaceBackup.Restore(locked, plan); }
+            catch (IOException ex)
+            {
+                lockedRejected = ex.Message.Contains("Recovery folder:") &&
+                    ex.Message.Contains("No completed replacement was left in place.");
+            }
+            Check(lockedRejected, "Late replacement failure reports recovery and successful rollback");
+            Check(File.ReadAllText(lockedOutput) == "earlier original" &&
+                File.ReadAllText(lockedProfiles) == "locked original" &&
+                !File.Exists(Path.Combine(locked, "k8850-profiles.json")) &&
+                !File.Exists(Path.Combine(locked, "main-window.json")),
+                "Rollback restores replaced files and removes only newly created files");
+        }
+    }
+
+    string bomArchive = Path.Combine(workspaceFixture, "bom.zip");
+    File.WriteAllText(Path.Combine(original, "profiles.json"), profilesJson, new System.Text.UTF8Encoding(true));
+    WorkspaceBackup.Export(original, bomArchive);
+    Check(WorkspaceBackup.Inspect(bomArchive).Files.Contains("profiles.json"), "UTF-8 BOM JSON accepted");
+
     string blocked = Path.Combine(workspaceFixture, "blocked");
     Directory.CreateDirectory(Path.Combine(blocked, "profiles.json"));
     bool blockedRejected = false;

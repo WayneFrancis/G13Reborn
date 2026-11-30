@@ -1939,3 +1939,40 @@ workspaceInventory = DeviceWorkspaceCatalog.Scan(() => 0, () => -1);
 Check(workspaceInventory[1].Error != null && !workspaceInventory[1].Detected,
     "Workspace rejects invalid interface counts");
 Console.WriteLine("Device workspace capability and inventory tests passed.");
+
+var outputPrefsDir = Path.Combine(Path.GetTempPath(), "G13Reborn-Outputs-" + Guid.NewGuid().ToString("N"));
+try
+{
+    string outputPrefsPath = Path.Combine(outputPrefsDir, "forwarding-output.json");
+    var outputPrefs = ForwardingOutputPreferences.Load(outputPrefsPath);
+    Check(outputPrefs.KeyboardMouse && outputPrefs.VirtualJoystick, "Both G13 outputs default enabled");
+    outputPrefs.KeyboardMouse = false;
+    outputPrefs.Save(outputPrefsPath);
+    var savedOutputPrefs = ForwardingOutputPreferences.Load(outputPrefsPath);
+    Check(!savedOutputPrefs.KeyboardMouse && savedOutputPrefs.VirtualJoystick, "Output choices persist");
+    savedOutputPrefs.KeyboardMouse = true;
+    savedOutputPrefs.VirtualJoystick = false;
+    savedOutputPrefs.Save(outputPrefsPath);
+    Check(ForwardingOutputPreferences.Load(outputPrefsPath).KeyboardMouse &&
+        !ForwardingOutputPreferences.Load(outputPrefsPath).VirtualJoystick, "Output preferences replace atomically");
+}
+finally { if (Directory.Exists(outputPrefsDir)) Directory.Delete(outputPrefsDir, true); }
+var warningProfile = new MappingProfile { Name = "Mixed" };
+warningProfile.Buttons[0] = new ButtonAction { Kind = MappingKind.Macro, Parameter = "Test" };
+warningProfile.Buttons[1] = new ButtonAction { Kind = MappingKind.VJoyButton, Parameter = "1" };
+warningProfile.M2Buttons[2] = new ButtonAction { Kind = MappingKind.MouseXButton1 };
+Check(ForwardingOutputPolicy.Warnings(new[] { warningProfile }, true, true).Count == 0,
+    "No warning when both outputs enabled");
+Check(ForwardingOutputPolicy.Warnings(new[] { warningProfile }, false, true).Single().Contains("1 keyboard/mouse"),
+    "Disabled keyboard output warns for macros and excludes inactive layers");
+warningProfile.UseMappingLayers = true;
+warningProfile.M3Buttons[G13MappingLayers.SelectorBits.First()] = new ButtonAction { Kind = MappingKind.Keyboard, Parameter = "A" };
+Check(ForwardingOutputPolicy.Warnings(new[] { warningProfile }, false, true).Single().Contains("2 keyboard/mouse"),
+    "Enabled layers included, reserved selector excluded");
+Check(ForwardingOutputPolicy.Warnings(new[] { warningProfile }, true, false).Single().Contains("1 virtual joystick"),
+    "Disabled vJoy output warns for mapped joystick buttons");
+Check(ForwardingOutputPolicy.IsLogitechGamingSoftware("LCore") &&
+    ForwardingOutputPolicy.IsLogitechGamingSoftware("LCORE.EXE") &&
+    !ForwardingOutputPolicy.IsLogitechGamingSoftware("lghub") &&
+    !ForwardingOutputPolicy.IsLogitechGamingSoftware("LCoreHelper"), "Recognise legacy LGS without confusing G HUB");
+Console.WriteLine("Forwarding preferences and conflict policy tests passed.");

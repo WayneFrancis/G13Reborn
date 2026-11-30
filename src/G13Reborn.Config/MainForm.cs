@@ -76,6 +76,14 @@ public sealed class MainForm : Form
     private readonly Label _activity = new() { AutoSize = true, Text = "No input yet." };
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 100 };
     private readonly object _gate = new();
+    private readonly Panel _workspace = new() { Dock = DockStyle.Fill };
+    private readonly Dictionary<DeviceFamily, Button> _deviceNavigation = new();
+    private readonly Dictionary<DeviceFamily, Label> _deviceAvailability = new();
+    private readonly Label _scanStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
+    private readonly Label _forwardingStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
+    private Control? _g13Workspace;
+    private K8850Dialog? _k8850Workspace;
+    private DeviceFamily _selectedFamily = DeviceFamily.LogitechG13;
 
     private ProfilesDocument _document = new();
     private string _currentName = "Default";
@@ -130,9 +138,9 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "G13Reborn — Profiles & Input Mapping";
-        Size = new Size(1050, 800);
-        MinimumSize = new Size(880, 600);
+        Text = "G13Reborn — Device workspace";
+        Size = new Size(1260, 820);
+        MinimumSize = new Size(1080, 600);
         StartPosition = FormStartPosition.CenterScreen;
         WindowPlacement.Attach(this, "main");
 
@@ -150,7 +158,9 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-        Controls.Add(root);
+        _g13Workspace = root;
+        _workspace.Controls.Add(root);
+        BuildWorkspaceShell();
 
         var profileBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         profileBar.Controls.AddRange(new Control[]
@@ -158,21 +168,6 @@ public sealed class MainForm : Form
             TextLabel("Profile"), _profiles, _addProfile, _deleteProfile,
             _saveProfile, _editMacros
         });
-        var macropad = new Button { Text = "K8850 Macropad...", AutoSize = true };
-        macropad.Click += (_, _) =>
-        {
-            try
-            {
-                using var dialog = new K8850Dialog();
-                dialog.ShowDialog(this);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Cannot open the K8850 editor:\r\n\r\n" + ex.Message,
-                    "K8850 Macropad", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        };
-        profileBar.Controls.Add(macropad);
         root.Controls.Add(profileBar, 0, 0);
 
         var associationBar = new FlowLayoutPanel
@@ -355,6 +350,104 @@ public sealed class MainForm : Form
         UpdateControlState();
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
+        RefreshWorkspaceInventory();
+        SelectWorkspace(DeviceFamily.LogitechG13);
+    }
+
+    private void BuildWorkspaceShell()
+    {
+        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+            Margin = Padding.Empty, Padding = Padding.Empty };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var sidebar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, AutoScroll = true, Padding = new Padding(10),
+            BackColor = SystemColors.Control };
+        sidebar.Controls.Add(new Label { Text = "G13Reborn", AutoSize = true,
+            Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold), Margin = new Padding(3, 3, 3, 14) });
+        sidebar.Controls.Add(new Label { Text = "DEVICES", AutoSize = true, ForeColor = SystemColors.GrayText });
+        foreach (var descriptor in DeviceWorkspaceCatalog.Families)
+        {
+            var family = descriptor.Family;
+            var button = new Button { Text = descriptor.Name, Width = 174, Height = 36,
+                FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft };
+            button.Click += (_, _) => SelectWorkspace(family);
+            _deviceNavigation[family] = button;
+            sidebar.Controls.Add(button);
+            var availability = new Label { AutoSize = true, MaximumSize = new Size(174, 0),
+                Text = "Not scanned", Margin = new Padding(6, 0, 3, 12) };
+            _deviceAvailability[family] = availability;
+            sidebar.Controls.Add(availability);
+        }
+        var refresh = new Button { Text = "Refresh devices", Width = 174, AutoSize = false, Height = 30 };
+        refresh.Click += (_, _) => {
+            if (_k8850Workspace?.IsBusy == true) return;
+            RefreshDevices();
+            _k8850Workspace?.RefreshWorkspaceDevices();
+            RefreshWorkspaceInventory();
+        };
+        sidebar.Controls.Add(refresh);
+        sidebar.Controls.Add(_scanStatus);
+        sidebar.Controls.Add(new Label { Text = "G13 FORWARDING", AutoSize = true,
+            ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
+        sidebar.Controls.Add(_forwardingStatus);
+        var goToG13 = new LinkLabel { Text = "Open forwarding controls", AutoSize = true };
+        goToG13.LinkClicked += (_, _) => SelectWorkspace(DeviceFamily.LogitechG13);
+        sidebar.Controls.Add(goToG13);
+        shell.Controls.Add(sidebar, 0, 0);
+        shell.Controls.Add(_workspace, 1, 0);
+        Controls.Add(shell);
+    }
+
+    private void RefreshWorkspaceInventory()
+    {
+        foreach (var entry in DeviceWorkspaceCatalog.Scan())
+        {
+            var label = _deviceAvailability[entry.Descriptor.Family];
+            label.Text = entry.Error != null ? "Scan failed: " + entry.Error
+                : entry.Detected ? "Interface detected" : "No usable interface detected";
+            label.ForeColor = entry.Detected ? SystemColors.ControlText : SystemColors.GrayText;
+        }
+        _scanStatus.Text = $"Last scanned: {DateTime.Now:HH:mm:ss}";
+    }
+
+    private void SelectWorkspace(DeviceFamily family)
+    {
+        if (_k8850Workspace?.IsBusy == true && family != _selectedFamily)
+        {
+            MessageBox.Show(this, "Finish the K8850 hardware operation before switching devices.");
+            return;
+        }
+        if (family == DeviceFamily.K8850 && _k8850Workspace == null)
+        {
+            try
+            {
+                var editor = new K8850Dialog(embedded: true);
+                try { _workspace.Controls.Add(editor); editor.Show(); }
+                catch { editor.Dispose(); throw; }
+                _k8850Workspace = editor;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Cannot open the K8850 editor:\\r\\n\\r\\n" + ex.Message,
+                    "K8850 Macropad", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
+        _selectedFamily = family;
+        _g13Workspace!.Visible = family == DeviceFamily.LogitechG13;
+        if (_k8850Workspace != null) _k8850Workspace.Visible = family == DeviceFamily.K8850;
+        if (family == DeviceFamily.K8850) _k8850Workspace!.BringToFront();
+        else _g13Workspace.BringToFront();
+        foreach (var (device, button) in _deviceNavigation)
+        {
+            bool selected = device == family;
+            button.BackColor = selected ? SystemColors.Highlight : SystemColors.Control;
+            button.ForeColor = selected ? SystemColors.HighlightText : SystemColors.ControlText;
+            button.FlatAppearance.BorderColor = selected ? SystemColors.Highlight : SystemColors.ControlDark;
+        }
+        Text = "G13Reborn — " + DeviceWorkspaceCatalog.Describe(family).Name;
     }
 
     private static Label TextLabel(string text) => new()
@@ -1195,6 +1288,7 @@ public sealed class MainForm : Form
             playingMacro = _playingMacro;
         }
         _activeProfileInfo.Text = "Active: " + activeName + activeLayerName;
+        _forwardingStatus.Text = _running ? "Running: " + activeName + activeLayerName : "Stopped";
         int selectedLedLayer = Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
         if (_running && selectedLedLayer != 0)
             ApplyLayerLeds(selectedLedLayer);
@@ -1366,6 +1460,13 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        // An embedded editor does not own the application lifetime. Save it
+        // explicitly and refuse to dispose it during an in-flight hardware operation.
+        if (_k8850Workspace != null && !_k8850Workspace.TrySaveForWorkspaceClose())
+        {
+            e.Cancel = true;
+            return;
+        }
         // Don't leave the feeder holding key/mouse inputs after a window close.
         // Stop synchronously on shutdown; cancellation/dispose breaks ReadAsync.
         _timer.Stop();

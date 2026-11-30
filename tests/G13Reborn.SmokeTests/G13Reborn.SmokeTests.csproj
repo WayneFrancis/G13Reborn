@@ -16,5 +16,6 @@
     <Compile Include="../../src/G13Reborn.Config/K8850EditHistory.cs" Link="K8850EditHistory.cs" />
     <Compile Include="../../src/G13Reborn.Config/K8850MacroSequence.cs" Link="K8850MacroSequence.cs" />
     <Compile Include="../../src/G13Reborn.Config/MinecraftBindings.cs" Link="MinecraftBindings.cs" />
+    <Compile Include="../../src/G13Reborn.Config/MinecraftSavedActionFilter.cs" Link="MinecraftSavedActionFilter.cs" />
   </ItemGroup>
 </Project>

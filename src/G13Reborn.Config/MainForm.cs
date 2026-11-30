@@ -35,8 +35,8 @@ public sealed class MainForm : Form
     {
         Text = "Input source...", AutoSize = true
     };
-    private readonly Button _start = new() { Text = "Start forwarding", AutoSize = true };
-    private readonly Button _stop = new() { Text = "Stop / release", AutoSize = true };
+    private readonly Button _start = new() { Text = "Start forwarding", Width = 174, Height = 32 };
+    private readonly Button _stop = new() { Text = "Stop / release", Width = 174, Height = 32 };
     private readonly CheckBox _keyboardMouse = new()
     {
         Text = "Keyboard & mouse output", AutoSize = true, Checked = true, UseMnemonic = false
@@ -190,7 +190,7 @@ public sealed class MainForm : Form
         var deviceBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         deviceBar.Controls.AddRange(new Control[]
         {
-            TextLabel("G13 HID"), _devices, _refresh, _hardware, _rawInput, _start, _stop
+            TextLabel("G13 HID"), _devices, _refresh, _hardware, _rawInput
         });
         root.Controls.Add(deviceBar, 0, 2);
 
@@ -403,11 +403,10 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(new Label { Text = "G13 FORWARDING", AutoSize = true,
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
         sidebar.Controls.Add(_forwardingStatus);
+        sidebar.Controls.Add(_start);
+        sidebar.Controls.Add(_stop);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
-        var goToG13 = new LinkLabel { Text = "Open forwarding controls", AutoSize = true };
-        goToG13.LinkClicked += (_, _) => SelectWorkspace(DeviceFamily.LogitechG13);
-        sidebar.Controls.Add(goToG13);
         sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
         sidebar.Controls.Add(_capabilitySummary);
@@ -983,6 +982,11 @@ public sealed class MainForm : Form
     private void StartForwarding()
     {
         if (_running || _startingForwarding) return;
+        if (_k8850Workspace?.IsBusy == true)
+        {
+            MessageBox.Show(this, "Finish the K8850 hardware operation before starting G13 forwarding.");
+            return;
+        }
         _startingForwarding = true;
         try { StartForwardingCore(); }
         finally { _startingForwarding = false; }

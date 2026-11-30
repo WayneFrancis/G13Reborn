@@ -89,6 +89,7 @@ public sealed class MainForm : Form
     private DateTime _nextLgsPoll = DateTime.MinValue;
     private bool _startingForwarding;
     private bool _stoppingForwarding;
+    private AssignmentReferenceWindow? _assignmentReference;
     private Control? _g13Workspace;
     private K8850Dialog? _k8850Workspace;
     private DeviceFamily _selectedFamily = DeviceFamily.LogitechG13;
@@ -411,6 +412,12 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(_forwardingButton);
         _vJoyDiagnostics.Click += (_, _) => ShowVJoyDiagnostics();
         sidebar.Controls.Add(_vJoyDiagnostics);
+        var gameControllers = new Button { Text = "Game Controllers...", Width = 174, Height = 30 };
+        gameControllers.Click += (_, _) => OpenGameControllers();
+        sidebar.Controls.Add(gameControllers);
+        var reference = new Button { Text = "Assignment reference...", Width = 174, Height = 30 };
+        reference.Click += (_, _) => ShowAssignmentReference();
+        sidebar.Controls.Add(reference);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
         sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
@@ -983,6 +990,83 @@ public sealed class MainForm : Form
         };
         _lgsWarning.Visible = detected != false;
         return detected;
+    }
+
+    private void OpenGameControllers()
+    {
+        try
+        {
+            var info = new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "control.exe"),
+                "joy.cpl") { UseShellExecute = true };
+            using var process = System.Diagnostics.Process.Start(info);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Game Controllers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void ShowAssignmentReference()
+    {
+        if (_assignmentReference is { IsDisposed: false })
+        {
+            if (_assignmentReference.WindowState == FormWindowState.Minimized)
+                _assignmentReference.WindowState = FormWindowState.Normal;
+            _assignmentReference.Activate();
+            return;
+        }
+        _assignmentReference = new AssignmentReferenceWindow(GetReferenceSnapshot,
+            _selectedFamily == DeviceFamily.K8850);
+        _assignmentReference.FormClosed += (_, _) => _assignmentReference = null;
+        _assignmentReference.Show(this);
+    }
+
+    private ReferenceSnapshot GetReferenceSnapshot(bool k8850, int requestedLayer)
+    {
+        if (k8850)
+            return _k8850Workspace?.AssignmentSnapshot(requestedLayer) ??
+                new ReferenceSnapshot("K8850 — editor not loaded",
+                    "Open the K8850 page once to load its local profile.", Array.Empty<ReferenceAssignment>());
+
+        MappingProfile? active;
+        int layer;
+        lock (_gate)
+        {
+            active = _running ? _activeProfile : null;
+            layer = requestedLayer == 0 ? (active != null ? _activeLayer : _editingLayer) : requestedLayer;
+        }
+        bool layered = active?.UseMappingLayers ?? _enableLayers.Checked;
+        if (!layered) layer = 1;
+        IReadOnlyDictionary<int, ButtonAction> bindings;
+        if (active != null)
+            bindings = layer switch { 2 => active.M2Buttons, 3 => active.M3Buttons, _ => active.Buttons };
+        else if (layer == _editingLayer)
+            bindings = ReadGridBindings();
+        else
+            bindings = _pendingLayerMaps.GetValueOrDefault(layer) ?? new Dictionary<int, ButtonAction>();
+        var rows = G13ButtonMappings.PhysicalButtons.Select(button =>
+        {
+            if (layered && G13MappingLayers.SelectorBits.Contains(button.Bit))
+                return new ReferenceAssignment(button.Name, "Layer selector", "");
+            var action = bindings.GetValueOrDefault(button.Bit);
+            if (action == null || action.Kind == MappingKind.None)
+                return new ReferenceAssignment(button.Name, "", "");
+            string detail = action.Parameter;
+            if (active != null && action.Kind == MappingKind.VJoyButton && _vJoy == null)
+                detail += " (output disabled)";
+            else if (active != null && action.Kind != MappingKind.VJoyButton && !_nativeOutputEnabled)
+                detail += " (output disabled)";
+            return new ReferenceAssignment(button.Name, action.Kind.ToString(), detail);
+        }).ToList();
+        if (_vJoyEnabled.Checked)
+            rows.Add(new ReferenceAssignment("Thumbstick", "Virtual joystick X/Y", active == null ? "Configured" : "Forwarding"));
+        return new ReferenceSnapshot($"G13 — {active?.Name ?? _currentName}" +
+            (layered ? $" — M{layer}" : ""),
+            active != null
+                ? (requestedLayer == 0 ? "Live active profile and layer." : "Selected layer of the active profile; may not be the current physical layer.")
+                : "Local editor reference. Forwarding is stopped; assignments may be unsaved.",
+            rows);
     }
 
     private void ShowVJoyDiagnostics()

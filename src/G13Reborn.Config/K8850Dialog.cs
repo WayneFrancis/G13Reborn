@@ -651,40 +651,98 @@ internal sealed class K8850Dialog : Form
             MessageBox.Show(this, "Link or refresh Minecraft options.txt and wait for a successful read first.");
             return;
         }
-        using var dialog = new Form { Text = "Minecraft saved actions", Size = new Size(1000, 620),
-            StartPosition = FormStartPosition.CenterParent };
-        var search = new TextBox { Width = 300, PlaceholderText = "Search action, key or ID" };
+        using var dialog = new Form { Text = "Minecraft saved actions", Size = new Size(1100, 650),
+            MinimumSize = new Size(760, 360), StartPosition = FormStartPosition.CenterParent };
+        var search = new TextBox { Width = 245, PlaceholderText = "Search action, key or ID" };
         var conflicts = new CheckBox { Text = "Shared saved keys only", AutoSize = true };
         var assigned = new CheckBox { Text = "On this macropad profile only", AutoSize = true };
+        var clear = new Button { Text = "Clear filters", AutoSize = true };
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 65, Padding = new Padding(5) };
-        header.Controls.AddRange(new Control[] { search, conflicts, assigned });
+        header.Controls.AddRange(new Control[] { search, conflicts, assigned, clear });
+        var filterBar = new Panel { Dock = DockStyle.Top, Height = 32 };
+        var resultCount = new Label { Dock = DockStyle.Bottom, Height = 26, TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(5, 0, 0, 0) };
         var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
             AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect };
-        foreach (var title in new[] { "Action", "Saved input", "Macropad slots", "Shared count", "Translation ID" })
-            grid.Columns.Add(title, title);
+        string[] titles = { "Action", "Saved input", "Macropad slots", "Shared count", "Translation ID" };
+        string[] hints = { "Filter action", "Filter input", "Filter slots", "Count", "Filter ID" };
+        float[] weights = { 30, 19, 15, 11, 25 };
+        var filters = new TextBox[titles.Length];
+        for (int i = 0; i < titles.Length; i++)
+        {
+            grid.Columns.Add(titles[i], titles[i]);
+            grid.Columns[i].FillWeight = weights[i];
+            grid.Columns[i].SortMode = DataGridViewColumnSortMode.Automatic;
+            filters[i] = new TextBox { PlaceholderText = hints[i], AccessibleName = "Filter " + titles[i] };
+            filterBar.Controls.Add(filters[i]);
+        }
         var slots = _profile.Bindings.Select(e => (e.Key, Signature: MinecraftBindings.GetSignature(e.Value)))
             .Where(e => e.Signature != null)
             .ToLookup(e => e.Signature!, e => e.Key, StringComparer.OrdinalIgnoreCase);
         var entries = bindings.Entries.OrderBy(e => e.Description, StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var entry in entries)
+            grid.Rows.Add(entry.Description, entry.Input, string.Join(", ", slots[entry.Signature]),
+                entry.SharedCount, entry.Id);
+
+        void AlignFilters()
+        {
+            if (!grid.IsHandleCreated) return;
+            for (int i = 0; i < filters.Length; i++)
+            {
+                Rectangle column = grid.GetColumnDisplayRectangle(i, true);
+                filters[i].Visible = column.Width > 4;
+                if (column.Width > 4)
+                    filters[i].SetBounds(column.Left + 2, 3, column.Width - 4, filters[i].PreferredHeight);
+            }
+        }
+        bool clearing = false;
         void Refresh()
         {
-            grid.Rows.Clear();
+            if (clearing) return;
+            grid.CurrentCell = null;
+            grid.ClearSelection();
             string query = search.Text.Trim();
-            foreach (var entry in entries)
+            string[] columnQueries = filters.Select(f => f.Text.Trim()).ToArray();
+            int shown = 0;
+            foreach (DataGridViewRow row in grid.Rows)
             {
-                var addresses = string.Join(", ", slots[entry.Signature]);
-                if (conflicts.Checked && entry.SharedCount < 2 || assigned.Checked && addresses.Length == 0) continue;
-                if (query.Length != 0 && !new[] { entry.Description, entry.Input, entry.Id, addresses }
-                    .Any(s => s.Contains(query, StringComparison.OrdinalIgnoreCase))) continue;
-                grid.Rows.Add(entry.Description, entry.Input, addresses, entry.SharedCount, entry.Id);
+                string[] values = row.Cells.Cast<DataGridViewCell>()
+                    .Select(c => Convert.ToString(c.Value, System.Globalization.CultureInfo.InvariantCulture) ?? "").ToArray();
+                int sharedCount = (int)row.Cells[3].Value!;
+                bool matches = MinecraftSavedActionFilter.Matches(values, sharedCount, query, columnQueries,
+                    conflicts.Checked, assigned.Checked);
+                row.Visible = matches;
+                if (matches) shown++;
             }
+            resultCount.Text = $"Showing {shown:N0} of {entries.Length:N0} saved actions";
+            AlignFilters();
         }
         search.TextChanged += (_, _) => Refresh();
         conflicts.CheckedChanged += (_, _) => Refresh();
         assigned.CheckedChanged += (_, _) => Refresh();
+        foreach (var filter in filters) filter.TextChanged += (_, _) => Refresh();
+        clear.Click += (_, _) =>
+        {
+            clearing = true;
+            try
+            {
+                search.Clear();
+                conflicts.Checked = false;
+                assigned.Checked = false;
+                foreach (var filter in filters) filter.Clear();
+            }
+            finally { clearing = false; }
+            Refresh();
+        };
+        grid.ColumnWidthChanged += (_, _) => AlignFilters();
+        grid.Scroll += (_, _) => AlignFilters();
+        grid.SizeChanged += (_, _) => AlignFilters();
         dialog.Controls.Add(grid);
+        dialog.Controls.Add(resultCount);
+        dialog.Controls.Add(filterBar);
         dialog.Controls.Add(header);
+        dialog.Shown += (_, _) => { AlignFilters(); search.Focus(); };
         Refresh();
         dialog.ShowDialog(this);
     }

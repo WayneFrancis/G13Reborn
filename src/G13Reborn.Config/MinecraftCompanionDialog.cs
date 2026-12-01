@@ -60,6 +60,7 @@ internal sealed class MinecraftCompanionDialog : Form
         _snapshot = null;
         _grid.Rows.Clear();
         _edit.Enabled = false;
+        _status.Text = "No current snapshot. Read live actions to refresh.";
     }
 
     private CompanionAction? SelectedAction() =>

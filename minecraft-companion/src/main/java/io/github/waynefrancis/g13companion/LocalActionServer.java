@@ -8,7 +8,7 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 /** Single-request, bounded, loopback-only HTTP subset for protocol v1. No game API calls here. */
 final class LocalActionServer implements AutoCloseable {
@@ -16,7 +16,7 @@ final class LocalActionServer implements AutoCloseable {
     private final ServerSocket listener;
     private final String token;
     private final Supplier<CompletableFuture<byte[]>> snapshot;
-    private final Function<byte[], CompletableFuture<Integer>> rebind;
+    private final BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind;
     private final ScheduledExecutorService deadlines;
     private final Thread worker;
     private volatile boolean closed;
@@ -27,7 +27,7 @@ final class LocalActionServer implements AutoCloseable {
     }
 
     LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
-                      Function<byte[], CompletableFuture<Integer>> rebind) throws IOException {
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind) throws IOException {
         this.snapshot = Objects.requireNonNull(snapshot);
         this.rebind = rebind;
         byte[] secret = new byte[32];
@@ -141,7 +141,7 @@ final class LocalActionServer implements AutoCloseable {
         if (body.length != count || closed) return;
         CompletableFuture<Integer> future = null;
         try {
-            future = rebind.apply(body);
+            future = rebind.apply(this, body);
             int code = future.get(2, TimeUnit.SECONDS);
             if (!closed) {
                 String reason = switch (code) {

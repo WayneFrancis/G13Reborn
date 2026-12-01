@@ -23,7 +23,7 @@ import java.util.concurrent.CompletableFuture;
 
 @Mod(value = "g13companion", dist = Dist.CLIENT)
 public final class CompanionMod {
-    private LocalActionServer server;
+    private volatile LocalActionServer server;
     private final String version;
 
     public CompanionMod(ModContainer container) {
@@ -40,7 +40,7 @@ public final class CompanionMod {
     void start() throws IOException {
         stop();
         Minecraft client = Minecraft.getInstance();
-        server = new LocalActionServer(() -> requestSnapshot(client), body -> requestRebind(client, body));
+        server = new LocalActionServer(() -> requestSnapshot(client), (session, body) -> requestRebind(client, session, body));
     }
 
     void stop() {
@@ -57,11 +57,10 @@ public final class CompanionMod {
         return future;
     }
 
-    private CompletableFuture<Integer> requestRebind(Minecraft client, byte[] body) {
+    private CompletableFuture<Integer> requestRebind(Minecraft client, LocalActionServer session, byte[] body) {
         var future = new CompletableFuture<Integer>();
-        // Capture this exact listener: a queued request from a stopped/restarted
-        // session must not become valid under a new pairing.
-        LocalActionServer session = server;
+        // The accepting listener supplies its own identity, not the mutable
+        // current server field. A stale request cannot inherit a new pairing.
         client.execute(() -> {
             if (future.isDone()) return;
             try {

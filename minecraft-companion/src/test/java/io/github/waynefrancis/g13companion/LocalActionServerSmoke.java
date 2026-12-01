@@ -27,7 +27,7 @@ public final class LocalActionServerSmoke {
             check(!server.running(), "Explicit stop closes listener");
         }
         var rebindCalls = new AtomicInteger();
-        try (var editable = new LocalActionServer(() -> CompletableFuture.completedFuture(new byte[0]), bytes -> {
+        try (var editable = new LocalActionServer(() -> CompletableFuture.completedFuture(new byte[0]), (session, bytes) -> {
             rebindCalls.incrementAndGet();
             try { RebindRequest.parse(bytes); return CompletableFuture.completedFuture(200); }
             catch (IllegalArgumentException e) { return CompletableFuture.completedFuture(400); }

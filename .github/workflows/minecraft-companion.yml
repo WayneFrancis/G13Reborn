@@ -30,7 +30,7 @@ jobs:
       - name: Loopback protocol smoke tests (no Minecraft)
         run: |
           mkdir -p /tmp/g13-companion-test
-          javac -d /tmp/g13-companion-test src/main/java/io/github/waynefrancis/g13companion/LocalActionServer.java src/main/java/io/github/waynefrancis/g13companion/RebindRequest.java src/main/java/io/github/waynefrancis/g13companion/JoystickObservation.java src/main/java/io/github/waynefrancis/g13companion/NeutralPressGate.java src/main/java/io/github/waynefrancis/g13companion/SingleButtonCapture.java src/test/java/io/github/waynefrancis/g13companion/LocalActionServerSmoke.java
+          javac -d /tmp/g13-companion-test src/main/java/io/github/waynefrancis/g13companion/LocalActionServer.java src/main/java/io/github/waynefrancis/g13companion/RebindRequest.java src/main/java/io/github/waynefrancis/g13companion/JoystickObservation.java src/main/java/io/github/waynefrancis/g13companion/NeutralPressGate.java src/main/java/io/github/waynefrancis/g13companion/SingleButtonCapture.java src/main/java/io/github/waynefrancis/g13companion/OpenedScreenTracker.java src/test/java/io/github/waynefrancis/g13companion/LocalActionServerSmoke.java
           java -cp /tmp/g13-companion-test io.github.waynefrancis.g13companion.LocalActionServerSmoke
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -40,5 +40,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: g13reborn-minecraft-companion-1.21.1
-          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.9.0.jar
+          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.10.0.jar
           if-no-files-found: error

@@ -6,6 +6,8 @@ import net.minecraft.client.KeyMapping;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.screens.Screen;
 import org.lwjgl.glfw.GLFW;
@@ -19,12 +21,15 @@ final class InventoryButtonTrial {
     private int button;
     private ClientLevel world;
     private Screen previousScreen;
-    enum Mode { INVENTORY_ONCE, INVENTORY_TOGGLE, PERSPECTIVE, REGISTERED_CLICK }
+    enum Mode { INVENTORY_ONCE, INVENTORY_TOGGLE, PERSPECTIVE, REGISTERED_CLICK, REGISTERED_SCREEN_TOGGLE }
     private Mode mode = Mode.INVENTORY_ONCE;
     private KeyMapping pendingClick;
     private CameraType beforeCamera;
     private int perspectiveChanges, consumedClicks;
     private KeyMapping target;
+    private final OpenedScreenTracker<Screen> openedScreen = new OpenedScreenTracker<>();
+    private int screenOpens, screenCloses;
+    private String lastScreenClass = "none";
     private int opened, closed;
     private String status = "Not armed.";
 
@@ -41,9 +46,10 @@ final class InventoryButtonTrial {
             status = "Not armed: requires disconnected client and unique readable device.";
             return false;
         }
-        KeyMapping selected = mode == Mode.REGISTERED_CLICK ? findUnique(mc, actionId) :
+        boolean registered = mode == Mode.REGISTERED_CLICK || mode == Mode.REGISTERED_SCREEN_TOGGLE;
+        KeyMapping selected = registered ? findUnique(mc, actionId) :
             mode == Mode.PERSPECTIVE ? mc.options.keyTogglePerspective : null;
-        if (mode == Mode.REGISTERED_CLICK && !supportedMapping(selected)) {
+        if (registered && !supportedMapping(selected)) {
             status = "Not armed: action missing, ambiguous or unsupported context/modifier.";
             return false;
         }
@@ -55,7 +61,9 @@ final class InventoryButtonTrial {
         this.mode = mode;
         pendingClick = null;
         beforeCamera = null;
-        opened = closed = perspectiveChanges = consumedClicks = 0;
+        opened = closed = perspectiveChanges = consumedClicks = screenOpens = screenCloses = 0;
+        lastScreenClass = "none";
+        openedScreen.clear();
         gate.reset();
         status = "Armed: button " + button + " (" + mode + ")" +
             (target == null ? "" : " " + target.getName()) + "; enter a private singleplayer world.";
@@ -70,11 +78,14 @@ final class InventoryButtonTrial {
         }
         device = null;
         target = null;
+        openedScreen.clear();
         world = null;
         previousScreen = null;
         gate.reset();
         status = reason + " Opened: " + opened + "; closed: " + closed +
-            "; perspective changes: " + perspectiveChanges + "; registered clicks cleared: " + consumedClicks + ".";
+            "; perspective changes: " + perspectiveChanges + "; registered clicks cleared: " + consumedClicks +
+            "; screens observed: " + screenOpens + "; screens closed: " + screenCloses +
+            "; last screen class: " + lastScreenClass + ".";
     }
 
     // GUID/name are model identifiers, not serial numbers. Require exactly one
@@ -108,7 +119,8 @@ final class InventoryButtonTrial {
         return context == KeyConflictContext.IN_GAME || context == KeyConflictContext.UNIVERSAL;
     }
 
-    private boolean clickMode() { return mode == Mode.PERSPECTIVE || mode == Mode.REGISTERED_CLICK; }
+    private boolean clickMode() { return mode == Mode.PERSPECTIVE || mode == Mode.REGISTERED_CLICK ||
+        mode == Mode.REGISTERED_SCREEN_TOGGLE; }
 
     // Queue only the selected mapping at tick start. Never route by its
     // keyboard key or call the static KeyMapping.click(key).
@@ -140,6 +152,24 @@ final class InventoryButtonTrial {
                 consumedClicks++;
                 status = "Button " + button + ": " + mapping.getName() +
                     " | queue cleared: " + consumedClicks + " (effect not verified).";
+                if (mode == Mode.REGISTERED_SCREEN_TOGGLE) {
+                    // Only adopt the actual screen appearing in this tick,
+                    // and never a container/chat screen or a later replacement.
+                    Screen current = mc.screen;
+                    if (current != null) lastScreenClass = current.getClass().getName();
+                    if (current != null && !(current instanceof AbstractContainerScreen<?>) &&
+                        !(current instanceof ChatScreen) && mc.player != null &&
+                        mc.player.containerMenu == mc.player.inventoryMenu) {
+                        openedScreen.remember(current);
+                        screenOpens++;
+                        gate.reset();
+                        previousScreen = current;
+                        status = "Screen observed: " + lastScreenClass + ". Release and press to close.";
+                    } else {
+                        openedScreen.clear();
+                        status += " No eligible screen appeared in the dispatch tick.";
+                    }
+                }
             }
         }
         if (!clickMode()) tick(mc);
@@ -182,13 +212,37 @@ final class InventoryButtonTrial {
                 previousScreen = mc.screen;
                 gate.reset();
             }
+            openedScreen.observe(mc.screen);
+            boolean owned = mode == Mode.REGISTERED_SCREEN_TOGGLE && openedScreen.owns(mc.screen);
             boolean vanillaInventory = mc.screen != null && mc.screen.getClass() == InventoryScreen.class;
             boolean eligible = mc.player != null && mc.player.isAlive() &&
                 !mc.player.isSpectator() && !mc.player.isPassenger() &&
                 mc.player.containerMenu == mc.player.inventoryMenu &&
-                (mc.screen == null || (mode == Mode.INVENTORY_TOGGLE && vanillaInventory)) &&
-                mc.isWindowActive() && !mc.isPaused();
+                (mc.screen == null || (mode == Mode.INVENTORY_TOGGLE && vanillaInventory) || owned) &&
+                mc.isWindowActive() && (!mc.isPaused() || owned);
             if (!gate.sample(eligible, state == GLFW.GLFW_PRESS)) return;
+            if (owned) {
+                // Close via the screen's normal API, not a synthetic key
+                // event and never force setScreen(null). The mapping need
+                // not have an active gameplay context while its screen is up.
+                if (target == null || findUnique(mc, target.getName()) != target || !supportedMapping(target)) {
+                    cancel("Screen toggle cancelled: selected action changed.");
+                    return;
+                }
+                Screen current = mc.screen;
+                openedScreen.clear();
+                gate.reset();
+                current.onClose();
+                previousScreen = mc.screen;
+                if (mc.screen != null) {
+                    cancel("Screen toggle cancelled: close did not return to gameplay.");
+                    return;
+                }
+                screenCloses++;
+                status = "Screen toggle button " + button + ": observed " + screenOpens +
+                    "; closed " + screenCloses + ".";
+                return;
+            }
             if (clickMode()) {
                 KeyMapping mapping = target;
                 if (mapping == null || findUnique(mc, mapping.getName()) != mapping ||

@@ -57,3 +57,8 @@ Install only 0.8.0. Select vJoy in diagnostics, Configure action trial..., captu
 ## 0.9.0 registered action selection
 
 Replace 0.8.0 with only 0.9.0. In diagnostics select vJoy, Configure action trial..., capture button, cycle to Registered action click, Choose registered action..., search and select a harmless click-based action. Arm explicitly then enter a disposable private local world. Press/release and verify actual visible effect. Copy report after exiting world for counter-cleared count or cancellation reason. The counter alone cannot prove the mod executed its action, and handlers relying on held state, raw input events, GUI or custom conflict contexts are not supported by this trial. Normal keyboard assignment remains unchanged. No persistence or desktop changes.
+
+
+## 0.10.0 screen-toggle test
+
+Install only 0.10.0. Select vJoy, Configure action trial..., capture button 32, select Mode: registered screen toggle, choose JourneyMap's fullscreen map action and arm. In private local test world open map with joystick, release, press again; it should close via the screen's own onClose. Repeat and confirm J still works. Other GUI screens are not eligible; a map opened using J is not owned by the trial. Copy report after exiting for last observed screen class and open/close counts. If the screen did not appear in the click tick or has a special close handler, the trial may not close it; do not force a screen transition. No general GUI input or multiplayer.

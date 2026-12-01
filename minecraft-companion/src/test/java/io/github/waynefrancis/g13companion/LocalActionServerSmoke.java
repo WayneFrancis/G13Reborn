@@ -42,6 +42,20 @@ public final class LocalActionServerSmoke {
         captureBits.clear(); capture.sample(captureBits); captureBits.set(31);
         check(capture.sample(captureBits) == 32 && capture.sample(captureBits) == 0,
             "Button 32 captured once following neutral");
+        var tracker = new OpenedScreenTracker<String>();
+        String screen = new String("map");
+        String different = new String("map");
+        check(!tracker.owns(screen) && !tracker.owns(null), "Unobserved screen cannot close");
+        tracker.remember(screen);
+        check(tracker.owns(screen) && !tracker.owns(different), "Only exact observed screen instance can close");
+        tracker.observe(different);
+        check(!tracker.owns(screen) && !tracker.owns(different), "Replacement invalidates ownership");
+        tracker.remember(screen);
+        tracker.observe(null);
+        check(!tracker.owns(screen), "Returning to gameplay forgets original screen");
+        tracker.remember(screen);
+        tracker.clear();
+        check(!tracker.owns(screen), "Explicit clear invalidates ownership");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

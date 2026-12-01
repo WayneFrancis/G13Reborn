@@ -72,13 +72,19 @@ final class InventoryTrialScreen extends Screen {
             case INVENTORY_TOGGLE -> "Mode: inventory toggle";
             case PERSPECTIVE -> "Mode: camera perspective";
             case REGISTERED_CLICK -> "Mode: registered action click";
+            case REGISTERED_SCREEN_TOGGLE -> "Mode: registered screen toggle";
         }));
         arm.setMessage(Component.literal(trialMode == InventoryButtonTrial.Mode.INVENTORY_ONCE ?
             "Arm one-shot trial" : "Arm repeatable trial"));
-        pickAction.active = trialMode == InventoryButtonTrial.Mode.REGISTERED_CLICK && !capturing;
+        pickAction.active = registeredMode() && !capturing;
         pickAction.setMessage(Component.literal(actionId == null ? "Choose registered action..." : "Change selected action..."));
         arm.active = !capturing && device.buttons() > 0 &&
-            (trialMode != InventoryButtonTrial.Mode.REGISTERED_CLICK || actionId != null);
+            (!registeredMode() || actionId != null);
+    }
+
+    private boolean registeredMode() {
+        return trialMode == InventoryButtonTrial.Mode.REGISTERED_CLICK ||
+            trialMode == InventoryButtonTrial.Mode.REGISTERED_SCREEN_TOGGLE;
     }
 
     private void change(int delta) {
@@ -133,9 +139,11 @@ final class InventoryTrialScreen extends Screen {
         line(graphics, "Joystick trial: " + device.name(), height / 2 - 90);
         line(graphics, "Select/capture a button; choose a harmless click action.", height / 2 - 76);
         line(graphics, "Private singleplayer only; no keyboard changes.", height / 2 - 64);
-        line(graphics, trialMode == InventoryButtonTrial.Mode.REGISTERED_CLICK ?
+        line(graphics, registeredMode() ?
             (actionId == null ? "Choose a registered action first." : "Selected: " + actionId) :
             "Release before each new press.", height / 2 - 52);
+        if (trialMode == InventoryButtonTrial.Mode.REGISTERED_SCREEN_TOGGLE)
+            line(graphics, "Only closes the screen opened by this trial; no other GUI dispatch.", height / 2 + 114);
         line(graphics, message, height / 2 + 103);
     }
 

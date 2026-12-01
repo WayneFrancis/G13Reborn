@@ -2324,7 +2324,8 @@ static async Task<(Exception? Error, string Request)> CompanionEditHttpFixture(s
         while (await reader.ReadLineAsync(fixtureTimeout.Token) is { Length: > 0 } line) lines.Add(line);
         int length = int.Parse(lines.Single(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)).Split(':')[1]);
         var chars = new char[length];
-        await reader.ReadExactlyAsync(chars.AsMemory(), fixtureTimeout.Token);
+        if (await reader.ReadBlockAsync(chars.AsMemory(), fixtureTimeout.Token) != chars.Length)
+            throw new EndOfStreamException("Truncated edit fixture request.");
         var payload = System.Text.Encoding.UTF8.GetBytes(body);
         await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n"), fixtureTimeout.Token);

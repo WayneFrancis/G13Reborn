@@ -9,6 +9,30 @@ internal sealed class K8850Profile
     public Dictionary<string, string> Bindings { get; set; } = new();
     public Dictionary<int, string> LayerNames { get; set; } = new();
     public Dictionary<string, string> Labels { get; set; } = new();
+
+    internal static bool SupportedLayer(int layer) => layer is >= 1 and <= 3;
+    internal static bool SupportedSlot(string key) => SupportedLayer(K8850Profiles.ParseSlot(key).Layer);
+
+    // Filter before comparing or encoding any legacy bindings. Keep original
+    // local data intact, including invalid draft text on unsupported layers.
+    internal KeyValuePair<string, string>[] SupportedBindings() =>
+        Bindings.Where(x => SupportedSlot(x.Key)).ToArray();
+
+    internal KeyValuePair<string, string>[] LegacyBindings() =>
+        Bindings.Where(x => !SupportedSlot(x.Key)).OrderBy(x => K8850Profiles.ParseSlot(x.Key).Layer)
+            .ThenBy(x => K8850Profiles.ParseSlot(x.Key).Slot).ToArray();
+
+    internal int[] LegacyLayers() => Bindings.Keys.Concat(Labels.Keys)
+        .Select(k => K8850Profiles.ParseSlot(k).Layer).Concat(LayerNames.Keys)
+        .Where(n => !SupportedLayer(n)).Distinct().OrderBy(n => n).ToArray();
+
+    internal K8850Profile SupportedCopy(string name) => new()
+    {
+        Name = name,
+        Bindings = SupportedBindings().ToDictionary(x => x.Key, x => x.Value),
+        Labels = Labels.Where(x => SupportedSlot(x.Key)).ToDictionary(x => x.Key, x => x.Value),
+        LayerNames = LayerNames.Where(x => SupportedLayer(x.Key)).ToDictionary(x => x.Key, x => x.Value)
+    };
 }
 
 internal sealed class K8850Profiles
@@ -66,7 +90,7 @@ internal sealed class K8850Profiles
             throw new InvalidDataException("The active profile does not exist.");
     }
 
-    // Preserve older profiles with layers 4–16 for inspection; uploads reject those layers.
+    // Preserve older profiles with layers 4–16 for inspection; hardware uploads exclude those layers.
     // Binding text can be an unfinished local edit and is validated before upload, not at load.
     internal static (int Layer, int Slot) ParseSlot(string key)
     {

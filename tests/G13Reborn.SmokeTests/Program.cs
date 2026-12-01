@@ -2386,3 +2386,30 @@ Check(!companionFixture.SharedConflictConfirmation &&
     MinecraftCompanionClient.ParseSnapshot(System.Text.Encoding.UTF8.GetBytes(companionFixtureJson.Replace(
         "\"protocol\":1", "\"protocol\":1,\"sharedConflictConfirmation\":true"))).SharedConflictConfirmation,
     "Shared edit capability is explicit and absent for old companion");
+
+
+// Legacy local K8850 layers must not block supported-layer upload planning.
+var legacyK8850 = new K8850Profile
+{
+    Name = "Old experimental profile",
+    Bindings = new() { ["1:1"] = "F13", ["3:25"] = "F24", ["4:1"] = "invalid legacy draft", ["16:25"] = "B" },
+    Labels = new() { ["1:1"] = "First", ["4:1"] = "Old", ["6:2"] = "Label only" },
+    LayerNames = new() { [1] = "Game", [4] = "Old", [8] = "Name only" }
+};
+var supportedK8850 = legacyK8850.SupportedBindings();
+Check(supportedK8850.Select(x => x.Key).SequenceEqual(new[] { "1:1", "3:25" }) &&
+    supportedK8850.All(x => {
+        var (layer, slot) = K8850Profiles.ParseSlot(x.Key);
+        return K8850Profile.SupportedLayer(K8850Binding.Encode(slot, layer, x.Value)[3]);
+    }), "Only supported K8850 assignments are encoded for upload, even with invalid legacy draft");
+Check(legacyK8850.LegacyBindings().Select(x => x.Key).SequenceEqual(new[] { "4:1", "16:25" }) &&
+    legacyK8850.LegacyLayers().SequenceEqual(new[] { 4, 6, 8, 16 }), "Legacy bindings, labels and layer names remain visible");
+var cleanK8850 = legacyK8850.SupportedCopy("Clean copy");
+Check(cleanK8850.Name == "Clean copy" && cleanK8850.Bindings.Count == 2 &&
+    cleanK8850.Labels.Count == 1 && cleanK8850.LayerNames.Count == 1 &&
+    cleanK8850.LegacyLayers().Length == 0 && legacyK8850.Bindings.Count == 4,
+    "Three-layer copy preserves original and supported labels/names");
+cleanK8850.Bindings["1:1"] = "A";
+Check(legacyK8850.Bindings["1:1"] == "F13", "Clean profile has independent dictionaries");
+Check(new K8850Profile { Bindings = new() { ["4:1"] = "F13" } }.SupportedBindings().Length == 0,
+    "Legacy-only profile has no uploadable assignments");

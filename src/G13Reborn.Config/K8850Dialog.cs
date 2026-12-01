@@ -6,6 +6,8 @@ internal sealed class K8850Dialog : Form
 {
     private readonly ComboBox _devices = new() { Width = 530, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(570, 0) };
+    private readonly Label _legacyLayers = new() { AutoSize = true, MaximumSize = new Size(800, 0),
+        ForeColor = Color.DarkOrange, Visible = false };
     private readonly NumericUpDown _slot = new() { Minimum = 1, Maximum = 25, Value = 1 };
     private readonly NumericUpDown _layer = new() { Minimum = 1, Maximum = 3, Value = 1 };
     private readonly TextBox _layerName = new() { Width = 190, PlaceholderText = "Optional layer name", MaxLength = 60 };
@@ -158,6 +160,8 @@ internal sealed class K8850Dialog : Form
         Add(profileMenu, "Import profile...", ImportProfile);
         Add(profileMenu, "Export profile...", ExportProfile);
         Add(profileMenu, "Validate profile...", ValidateProfile);
+        Add(profileMenu, "Review legacy layers...", ReviewLegacyLayers);
+        Add(profileMenu, "Create three-layer profile copy...", CreateSupportedCopy);
         Add(profileMenu, "Generate gaming profile...", GenerateGamingProfile);
         Add(profileMenu, "Print layout / keycap labels...", () => K8850PrintLayout.Show(this, _profile, (int)_layer.Value, _minecraftBindings, _minecraftStale));
 
@@ -206,6 +210,7 @@ internal sealed class K8850Dialog : Form
         selection.Controls.AddRange(new Control[] { new Label { Text = "Editing layer", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _layer, _layerName });
         root.Controls.Add(selection);
+        root.Controls.Add(_legacyLayers);
         root.Controls.Add(new Label { Text = "Select to edit, right-click for actions, drag to swap or Ctrl+drag to copy.", AutoSize = true });
         var layout = new TableLayoutPanel { ColumnCount = 7, RowCount = 4, AutoSize = true };
         for (int i = 1; i <= 16; i++)
@@ -879,6 +884,62 @@ internal sealed class K8850Dialog : Form
             LayerNames = clone ? new(_profile.LayerNames) : new(), Labels = clone ? new(_profile.Labels) : new() };
         _store.Profiles.Add(p); _store.Active = p.Name; Save(); ReloadProfiles();
     }
+    private void ReviewLegacyLayers()
+    {
+        var layers = _profile.LegacyLayers();
+        if (layers.Length == 0)
+        {
+            MessageBox.Show(this, "This profile contains only supported layers 1–3.", "Legacy layers");
+            return;
+        }
+        using var dialog = new Form { Text = "Legacy local profile layers", Size = new Size(780, 500),
+            StartPosition = FormStartPosition.CenterParent };
+        var info = new Label { Dock = DockStyle.Top, Height = 76, Text =
+            $"Profile: {_profile.Name}\r\nLegacy layers: {string.Join(", ", layers)}. These entries are retained locally but never uploaded.\r\n" +
+            "Use Profile > Create three-layer profile copy... if you want a clean copy. The original remains unchanged." };
+        var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            RowHeadersVisible = false };
+        foreach (var name in new[] { "Layer:slot", "Layer name", "Assignment", "Action label" })
+            grid.Columns.Add(name, name);
+        foreach (int layer in layers)
+        {
+            var keys = _profile.Bindings.Keys.Concat(_profile.Labels.Keys).Distinct()
+                .Where(k => K8850Profiles.ParseSlot(k).Layer == layer)
+                .OrderBy(k => K8850Profiles.ParseSlot(k).Slot).ToArray();
+            if (keys.Length == 0) grid.Rows.Add($"{layer}:—", _profile.LayerNames.GetValueOrDefault(layer, ""), "", "");
+            else foreach (var key in keys)
+                grid.Rows.Add(key, _profile.LayerNames.GetValueOrDefault(layer, ""),
+                    _profile.Bindings.GetValueOrDefault(key, ""), _profile.Labels.GetValueOrDefault(key, ""));
+        }
+        dialog.Controls.Add(grid);
+        dialog.Controls.Add(info);
+        dialog.ShowDialog(this);
+    }
+
+    private void CreateSupportedCopy()
+    {
+        if (_profile.LegacyLayers().Length == 0)
+        {
+            MessageBox.Show(this, "This profile already contains only supported layers 1–3.", "Three-layer profile");
+            return;
+        }
+        string? name = NewName(_profile.Name + " (layers 1-3)");
+        if (name == null) return;
+        var copy = _profile.SupportedCopy(name);
+        if (MessageBox.Show(this, $"Create '{name}' with {copy.Bindings.Count} supported assignments?\r\n" +
+            $"The original profile '{_profile.Name}', including legacy data, will be retained. No hardware will be written.",
+            "Create local three-layer copy", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        string previous = _store.Active;
+        _store.Profiles.Add(copy);
+        _store.Active = copy.Name;
+        try { Save(); }
+        catch { _store.Profiles.Remove(copy); _store.Active = previous; throw; }
+        ReloadProfiles();
+        _status.Text = $"Created '{name}' with layers 1–3 only. Original retained; hardware unchanged.";
+    }
+
     private void CopyLayer()
     {
         using var dialog = new Form { Text = "Copy hardware layer", Size = new Size(460, 250),
@@ -999,7 +1060,8 @@ internal sealed class K8850Dialog : Form
             "This 4x4/3-knob device has three usable hardware layers (75 actions).\r\n\r\n" +
             "Edit layer selects the programming target. Use the physical layer button to cycle the active hardware layer. " +
             "The application cannot currently read or switch the active layer.\r\n\r\n" +
-            "Older local profiles may contain experimental layers above 3. These are preserved but cannot be uploaded. " +
+            "Older local profiles may contain experimental layers above 3. These are preserved and excluded from upload. " +
+            "Use Profile > Review legacy layers... or create a three-layer copy. " +
             "RGB configuration and the additional hardware switch remain under investigation.",
             "Hardware layers", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -1438,10 +1500,16 @@ internal sealed class K8850Dialog : Form
         bool ready = !_busy && _devices.SelectedItem is Choice c && c.Device.OutputLength is 64 or 65;
         _readDevice.Enabled = ready;
         _upload.Enabled = ready && _profile.Bindings.ContainsKey(BindingKey);
-        int changes = _profile.Bindings.Count(x => Changed(x.Key, x.Value));
+        var supported = _profile.SupportedBindings();
+        var legacy = _profile.LegacyBindings();
+        var layers = _profile.LegacyLayers();
+        _legacyLayers.Visible = layers.Length != 0;
+        _legacyLayers.Text = $"Legacy local layers: {string.Join(", ", layers)}. {legacy.Length} assignment(s) excluded from upload. " +
+            "Profile > Review legacy layers... or Create three-layer profile copy...";
+        int changes = supported.Count(x => Changed(x.Key, x.Value));
         _modified.Enabled = ready && changes > 0;
         _modified.Text = changes > 0 ? $"Upload changes ({changes})..." : "Upload changes...";
-        _all.Enabled = ready && _profile.Bindings.Count > 0;
+        _all.Enabled = ready && supported.Length > 0;
     }
 
     private void RememberReadback(IEnumerable<K8850ReadbackDecoder.Assignment> assignments)
@@ -1519,7 +1587,7 @@ internal sealed class K8850Dialog : Form
         UpdateUpload();
     }
 
-    private bool ReviewUpload(KeyValuePair<string, string>[] entries, string warning)
+    private bool ReviewUpload(KeyValuePair<string, string>[] entries, KeyValuePair<string, string>[] excluded, string warning)
     {
         using var dialog = new Form { Text = "Review hardware upload", Size = new Size(850, 500),
             StartPosition = FormStartPosition.CenterParent };
@@ -1532,16 +1600,24 @@ internal sealed class K8850Dialog : Form
             grid.Rows.Add(entry.Key, _profile.Labels.GetValueOrDefault(entry.Key, ""),
                 _lastRead.TryGetValue(SentKey(entry.Key), out var actual) ? (actual.Binding ?? "Unsupported") + " [read]" :
                     _store.LastSent.GetValueOrDefault(SentKey(entry.Key), "Unknown") + " [sent history]", entry.Value);
+        foreach (var entry in excluded)
+        {
+            int index = grid.Rows.Add(entry.Key, _profile.Labels.GetValueOrDefault(entry.Key, ""),
+                "NOT WRITTEN — unsupported layer", entry.Value);
+            grid.Rows[index].DefaultCellStyle.ForeColor = Color.DarkOrange;
+        }
         var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48 };
         var upload = new Button { Text = "Confirm hardware upload", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         footer.Controls.AddRange(new Control[] { upload, cancel });
-        var info = new Label { Dock = DockStyle.Top, Height = 85,
-            Text = $"Write {entries.Length} configured assignment(s). Unknown slots are not written. Last sent values are local history, not hardware readback." + warning };
+        var info = new Label { Dock = DockStyle.Top, Height = excluded.Length == 0 ? 85 : 125,
+            Text = $"Write {entries.Length} configured assignment(s) on supported layers 1–3. Unknown slots are not written. Last sent values are local history, not hardware readback." +
+                (excluded.Length == 0 ? "" : $"\r\n{excluded.Length} legacy assignment(s) below are EXCLUDED. They remain in your local profile.") + warning };
         dialog.Controls.Add(grid);
         dialog.Controls.Add(footer);
         dialog.Controls.Add(info);
         dialog.CancelButton = cancel;
+        dialog.AcceptButton = cancel;
         return dialog.ShowDialog(this) == DialogResult.OK;
     }
 
@@ -1552,20 +1628,28 @@ internal sealed class K8850Dialog : Form
         string? attempted = null;
         try
         {
-            var entries = _profile.Bindings.Where(x => mode == 0 ? x.Key == BindingKey :
+            var excluded = _profile.LegacyBindings();
+            var entries = _profile.SupportedBindings().Where(x => mode == 0 ? x.Key == BindingKey :
                 mode == 1 ? Changed(x.Key, x.Value) : true).ToArray();
             var reports = entries.Select(x => {
                 var (layer, slot) = K8850Profiles.ParseSlot(x.Key);
                 return K8850Binding.Encode(slot, layer, x.Value);
             }).ToArray();
             total = reports.Length;
-            if (total == 0) return;
-            if (reports.Any(r => r[3] > 3))
-                throw new InvalidOperationException("Profile contains unsupported layers above 3. No bindings were written.");
+            if (total == 0)
+            {
+                _status.Text = "No supported assignments to upload." +
+                    (excluded.Length == 0 ? "" : $" {excluded.Length} legacy assignments excluded; local profile unchanged.");
+                return;
+            }
+            // Defense in depth: no report outside verified hardware layers can
+            // ever reach the confirmation/write loop.
+            if (reports.Any(r => !K8850Profile.SupportedLayer(r[3])))
+                throw new InvalidOperationException("An invalid hardware layer reached the upload plan. No bindings were written.");
             string layerWarning = reports.Any(r => r[3] != 1)
                 ? "\r\n\r\nIncludes layers 2 or 3. Use the physical layer button to activate them." : "";
             if (_store.VerifyK8850Uploads) layerWarning += "\r\n\r\nAfter writing, read all three layers to verify uploaded payloads.";
-            if (!ReviewUpload(entries, layerWarning)) return;
+            if (!ReviewUpload(entries, excluded, layerWarning)) return;
             _busy = true;
             foreach (Control control in Controls) control.Enabled = false;
             for (int i = 0; i < reports.Length; i++)
@@ -1583,7 +1667,8 @@ internal sealed class K8850Dialog : Form
                 Save();
                 attempted = null;
             }
-            _status.Text = $"Sent {reports.Length} binding(s). Use Read from device to verify.";
+            string excludedNote = excluded.Length == 0 ? "" : $" {excluded.Length} legacy assignment(s) excluded; retained locally.";
+            _status.Text = $"Sent {reports.Length} binding(s). Use Read from device to verify." + excludedNote;
             if (_store.VerifyK8850Uploads)
             {
                 try
@@ -1598,12 +1683,13 @@ internal sealed class K8850Dialog : Form
                     _status.Text = mismatches.Length == 0
                         ? $"Sent {reports.Length} binding(s); all uploaded payloads match hardware readback."
                         : $"Sent {reports.Length}; {mismatches.Length} could not be verified: {string.Join(", ", mismatches)}. No automatic retry.";
+                    _status.Text += excludedNote;
                     if (mismatches.Length != 0)
                         MessageBox.Show(this, _status.Text, "Upload verification", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 catch (Exception ex)
                 {
-                    _status.Text = $"Sent {reports.Length} binding(s); readback verification failed: {ex.Message}. No automatic retry.";
+                    _status.Text = $"Sent {reports.Length} binding(s); readback verification failed: {ex.Message}. No automatic retry." + excludedNote;
                 }
             }
         }

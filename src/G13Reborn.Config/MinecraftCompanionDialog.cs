@@ -70,7 +70,7 @@ internal sealed class MinecraftCompanionDialog : Form
             if (!cts.IsCancellationRequested && !IsDisposed)
                 _status.Text = "Read failed: " + (ex is System.Text.Json.JsonException
                     ? "Invalid JSON returned by companion." :
-                    ex is System.Net.Http.HttpRequestException || ex is IOException and not InvalidDataException
+                    ex is System.Net.Http.HttpRequestException || ex is IOException
                     ? "Could not read the local companion. Check that it is running on the entered port."
                     : ex.Message);
         }

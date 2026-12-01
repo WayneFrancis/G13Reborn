@@ -4,13 +4,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.neoforged.neoforge.client.settings.KeyModifier;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.screens.Screen;
 import org.lwjgl.glfw.GLFW;
 import java.nio.ByteBuffer;
 
-/** Explicit local-world-only trials: inventory adapter and targeted perspective click.
+/** Explicit local-world-only trials: inventory adapter and targeted registered clicks.
  * No keyboard injection, binding changes, held action or persistence. */
 final class InventoryButtonTrial {
     private final NeutralPressGate gate = new NeutralPressGate();
@@ -18,18 +19,19 @@ final class InventoryButtonTrial {
     private int button;
     private ClientLevel world;
     private Screen previousScreen;
-    enum Mode { INVENTORY_ONCE, INVENTORY_TOGGLE, PERSPECTIVE }
+    enum Mode { INVENTORY_ONCE, INVENTORY_TOGGLE, PERSPECTIVE, REGISTERED_CLICK }
     private Mode mode = Mode.INVENTORY_ONCE;
     private KeyMapping pendingClick;
     private CameraType beforeCamera;
-    private int perspectiveChanges;
+    private int perspectiveChanges, consumedClicks;
+    private KeyMapping target;
     private int opened, closed;
     private String status = "Not armed.";
 
     boolean armed() { return device != null; }
     String status() { return status; }
 
-    boolean arm(JoystickObservation.Identity identity, int oneBasedButton, Mode mode) {
+    boolean arm(JoystickObservation.Identity identity, int oneBasedButton, Mode mode, String actionId) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != null || mc.getConnection() != null ||
             identity == null || identity.buttons() < oneBasedButton || oneBasedButton < 1 ||
@@ -39,6 +41,13 @@ final class InventoryButtonTrial {
             status = "Not armed: requires disconnected client and unique readable device.";
             return false;
         }
+        KeyMapping selected = mode == Mode.REGISTERED_CLICK ? findUnique(mc, actionId) :
+            mode == Mode.PERSPECTIVE ? mc.options.keyTogglePerspective : null;
+        if (mode == Mode.REGISTERED_CLICK && !supportedMapping(selected)) {
+            status = "Not armed: action missing, ambiguous or unsupported context/modifier.";
+            return false;
+        }
+        target = selected;
         device = identity;
         button = oneBasedButton;
         world = null;
@@ -46,19 +55,26 @@ final class InventoryButtonTrial {
         this.mode = mode;
         pendingClick = null;
         beforeCamera = null;
-        opened = closed = perspectiveChanges = 0;
+        opened = closed = perspectiveChanges = consumedClicks = 0;
         gate.reset();
-        status = "Armed: button " + button + " (" + mode + "); enter a private singleplayer world.";
+        status = "Armed: button " + button + " (" + mode + ")" +
+            (target == null ? "" : " " + target.getName()) + "; enter a private singleplayer world.";
         return true;
     }
 
     void cancel(String reason) {
+        if (pendingClick != null) {
+            if (pendingClick.clickCount > 0) pendingClick.clickCount--;
+            pendingClick = null;
+            beforeCamera = null;
+        }
         device = null;
+        target = null;
         world = null;
         previousScreen = null;
         gate.reset();
         status = reason + " Opened: " + opened + "; closed: " + closed +
-            "; perspective changes: " + perspectiveChanges + ".";
+            "; perspective changes: " + perspectiveChanges + "; registered clicks cleared: " + consumedClicks + ".";
     }
 
     // GUID/name are model identifiers, not serial numbers. Require exactly one
@@ -75,29 +91,58 @@ final class InventoryButtonTrial {
         return match;
     }
 
-    // Queue only the specific vanilla mapping at tick start. Never call the
-    // static KeyMapping.click(key), which could affect other shared mappings.
+    static KeyMapping findUnique(Minecraft mc, String id) {
+        if (id == null || id.isBlank()) return null;
+        KeyMapping result = null;
+        for (KeyMapping mapping : mc.options.keyMappings) {
+            if (!id.equals(mapping.getName())) continue;
+            if (result != null) return null;
+            result = mapping;
+        }
+        return result;
+    }
+
+    static boolean supportedMapping(KeyMapping mapping) {
+        if (mapping == null || mapping.getKeyModifier() != KeyModifier.NONE) return false;
+        var context = mapping.getKeyConflictContext();
+        return context == KeyConflictContext.IN_GAME || context == KeyConflictContext.UNIVERSAL;
+    }
+
+    private boolean clickMode() { return mode == Mode.PERSPECTIVE || mode == Mode.REGISTERED_CLICK; }
+
+    // Queue only the selected mapping at tick start. Never route by its
+    // keyboard key or call the static KeyMapping.click(key).
     void preTick(Minecraft mc) {
-        if (mode == Mode.PERSPECTIVE) tick(mc);
+        if (pendingClick != null) {
+            cancel("Trial cancelled: previous tick did not complete.");
+            return;
+        }
+        if (clickMode()) tick(mc);
     }
 
     void postTick(Minecraft mc) {
         if (pendingClick != null) {
             var mapping = pendingClick;
             pendingClick = null;
-            boolean changed = mc.options.getCameraType() != beforeCamera;
+            boolean changed = mode != Mode.PERSPECTIVE || mc.options.getCameraType() != beforeCamera;
             beforeCamera = null;
             if (mapping.clickCount != 0 || !changed) {
-                // We queued only when count was zero. Remove at most one
-                // unconsumed count on failure; never reset the whole queue.
-                if (!changed && mapping.clickCount > 0) mapping.clickCount--;
-                cancel("Perspective trial cancelled: queued action not verified.");
+                // Do not leave an unconsumed trial click for a future menu or tick.
+                // Concurrent keyboard/mod changes to this counter are ambiguous.
+                if (mapping.clickCount > 0) mapping.clickCount--;
+                cancel("Trial cancelled: click remained queued or expected camera change not verified.");
                 return;
             }
-            perspectiveChanges++;
-            status = "Perspective button " + button + " active. Verified changes: " + perspectiveChanges + ".";
+            if (mode == Mode.PERSPECTIVE) {
+                perspectiveChanges++;
+                status = "Perspective button " + button + " active. Verified changes: " + perspectiveChanges + ".";
+            } else {
+                consumedClicks++;
+                status = "Button " + button + ": " + mapping.getName() +
+                    " | queue cleared: " + consumedClicks + " (effect not verified).";
+            }
         }
-        if (mode != Mode.PERSPECTIVE) tick(mc);
+        if (!clickMode()) tick(mc);
     }
 
     private void tick(Minecraft mc) {
@@ -144,18 +189,18 @@ final class InventoryButtonTrial {
                 (mc.screen == null || (mode == Mode.INVENTORY_TOGGLE && vanillaInventory)) &&
                 mc.isWindowActive() && !mc.isPaused();
             if (!gate.sample(eligible, state == GLFW.GLFW_PRESS)) return;
-            if (mode == Mode.PERSPECTIVE) {
-                KeyMapping mapping = mc.options.keyTogglePerspective;
-                if (mapping.getKeyModifier() != KeyModifier.NONE ||
-                    !mapping.getKeyConflictContext().isActive()) {
-                    cancel("Perspective trial cancelled: mapping context or modifier unsupported.");
+            if (clickMode()) {
+                KeyMapping mapping = target;
+                if (mapping == null || findUnique(mc, mapping.getName()) != mapping ||
+                    !supportedMapping(mapping) || !mapping.getKeyConflictContext().isActive()) {
+                    cancel("Trial cancelled: selected mapping changed, or context/modifier unsupported.");
                     return;
                 }
-                if (mapping.clickCount != 0) {
-                    status = "Perspective press skipped: keyboard action already queued. Release and retry.";
+                if (mapping.clickCount != 0 || mapping.isDown()) {
+                    status = "Press skipped: selected mapping already active. Release and retry.";
                     return;
                 }
-                beforeCamera = mc.options.getCameraType();
+                beforeCamera = mode == Mode.PERSPECTIVE ? mc.options.getCameraType() : null;
                 pendingClick = mapping;
                 mapping.clickCount++;
                 return;

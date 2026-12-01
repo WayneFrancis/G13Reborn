@@ -7,6 +7,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
@@ -34,7 +35,7 @@ public final class CompanionMod {
             (mc, parent) -> new PairingScreen(parent, this));
         NeoForge.EVENT_BUS.addListener(this::shutdown);
         NeoForge.EVENT_BUS.addListener(this::clientPreTick);
-        NeoForge.EVENT_BUS.addListener(this::clientTick);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::clientTick);
     }
 
     private void shutdown(GameShuttingDownEvent event) { inventoryTrial.cancel("Game shutdown."); stop(); }

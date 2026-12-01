@@ -52,3 +52,8 @@ Install only 0.7.0. Select vJoy Device in diagnostics, Configure inventory trial
 ## 0.8.0 registered action trial
 
 Install only 0.8.0. Select vJoy in diagnostics, Configure action trial..., capture raw button 32, cycle Mode to camera perspective, arm, enter disposable private singleplayer world. Release and press repeatedly; normal camera cycle should occur, F5 still works. Hold does not repeat. Menu/focus/world/device guards remain. Copy report after leaving world for verified perspective count. Inventory once/toggle modes retained. This first direct registered mapping experiment uses an access transformer for the per-mapping click counter. No generic mod action selection or held semantics yet.
+
+
+## 0.9.0 registered action selection
+
+Replace 0.8.0 with only 0.9.0. In diagnostics select vJoy, Configure action trial..., capture button, cycle to Registered action click, Choose registered action..., search and select a harmless click-based action. Arm explicitly then enter a disposable private local world. Press/release and verify actual visible effect. Copy report after exiting world for counter-cleared count or cancellation reason. The counter alone cannot prove the mod executed its action, and handlers relying on held state, raw input events, GUI or custom conflict contexts are not supported by this trial. Normal keyboard assignment remains unchanged. No persistence or desktop changes.

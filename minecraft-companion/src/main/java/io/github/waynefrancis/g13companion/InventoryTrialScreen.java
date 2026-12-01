@@ -16,7 +16,8 @@ final class InventoryTrialScreen extends Screen {
     private boolean capturing;
     private InventoryButtonTrial.Mode trialMode = InventoryButtonTrial.Mode.INVENTORY_ONCE;
     private final SingleButtonCapture capture = new SingleButtonCapture();
-    private Button choice, mode, captureButton, arm;
+    private Button choice, mode, captureButton, arm, pickAction;
+    private String actionId;
     private String message = "";
 
     InventoryTrialScreen(Screen parent, InventoryButtonTrial trial, JoystickObservation.Identity device) {
@@ -27,7 +28,7 @@ final class InventoryTrialScreen extends Screen {
     }
 
     @Override protected void init() {
-        int x = width / 2 - 110, y = height / 2 - 30;
+        int x = width / 2 - 110, y = height / 2 - 42;
         addRenderableWidget(Button.builder(Component.literal("-"), b -> change(-1))
             .bounds(x, y, 30, 20).build());
         choice = addRenderableWidget(Button.builder(Component.literal("Raw button " + button), b -> change(1))
@@ -45,12 +46,20 @@ final class InventoryTrialScreen extends Screen {
             trialMode = modes[(trialMode.ordinal() + 1) % modes.length];
             updateButtons();
         }).bounds(x, y + 48, 220, 20).build());
-        arm = addRenderableWidget(Button.builder(Component.literal("Arm trial"), b -> {
-            if (trial.arm(device, button, trialMode)) onClose();
-            else message = trial.status();
+        pickAction = addRenderableWidget(Button.builder(Component.literal("Choose registered action..."), b -> {
+            capturing = false;
+            capture.reset();
+            minecraft.setScreen(new RegisteredActionPicker(this, id -> {
+                actionId = id;
+                message = "Selected: " + id;
+            }));
         }).bounds(x, y + 72, 220, 20).build());
+        arm = addRenderableWidget(Button.builder(Component.literal("Arm trial"), b -> {
+            if (trial.arm(device, button, trialMode, actionId)) onClose();
+            else message = trial.status();
+        }).bounds(x, y + 96, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
-            .bounds(x, y + 96, 220, 20).build());
+            .bounds(x, y + 120, 220, 20).build());
         updateButtons();
     }
 
@@ -62,10 +71,14 @@ final class InventoryTrialScreen extends Screen {
             case INVENTORY_ONCE -> "Mode: inventory once";
             case INVENTORY_TOGGLE -> "Mode: inventory toggle";
             case PERSPECTIVE -> "Mode: camera perspective";
+            case REGISTERED_CLICK -> "Mode: registered action click";
         }));
         arm.setMessage(Component.literal(trialMode == InventoryButtonTrial.Mode.INVENTORY_ONCE ?
             "Arm one-shot trial" : "Arm repeatable trial"));
-        arm.active = !capturing && device.buttons() > 0;
+        pickAction.active = trialMode == InventoryButtonTrial.Mode.REGISTERED_CLICK && !capturing;
+        pickAction.setMessage(Component.literal(actionId == null ? "Choose registered action..." : "Change selected action..."));
+        arm.active = !capturing && device.buttons() > 0 &&
+            (trialMode != InventoryButtonTrial.Mode.REGISTERED_CLICK || actionId != null);
     }
 
     private void change(int delta) {
@@ -117,11 +130,13 @@ final class InventoryTrialScreen extends Screen {
 
     @Override public void render(GuiGraphics graphics, int mx, int my, float partial) {
         super.render(graphics, mx, my, partial);
-        line(graphics, "Joystick trial: " + device.name(), height / 2 - 78);
-        line(graphics, "Select or capture a raw button, then explicitly arm.", height / 2 - 64);
-        line(graphics, "Private singleplayer only; no keyboard changes.", height / 2 - 52);
-        line(graphics, "Release before each press; camera mode uses a registered action.", height / 2 - 40);
-        line(graphics, message, height / 2 + 110);
+        line(graphics, "Joystick trial: " + device.name(), height / 2 - 90);
+        line(graphics, "Select/capture a button; choose a harmless click action.", height / 2 - 76);
+        line(graphics, "Private singleplayer only; no keyboard changes.", height / 2 - 64);
+        line(graphics, trialMode == InventoryButtonTrial.Mode.REGISTERED_CLICK ?
+            (actionId == null ? "Choose a registered action first." : "Selected: " + actionId) :
+            "Release before each new press.", height / 2 - 52);
+        line(graphics, message, height / 2 + 103);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

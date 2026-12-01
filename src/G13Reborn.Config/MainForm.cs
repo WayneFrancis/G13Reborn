@@ -1097,7 +1097,10 @@ public sealed class MainForm : Form
                 : "";
         }
         _trayState.Text = text + profile.Replace("&", "&&");
-        _trayWarning.Visible = _lgsWarning.Visible || _outputWarning.Visible;
+        // Control.Visible includes ancestor visibility. While the workspace is
+        // hidden it cannot tell us whether a warning would otherwise be shown.
+        _trayWarning.Visible = !string.IsNullOrWhiteSpace(_lgsWarning.Text) ||
+            (_running && !string.IsNullOrWhiteSpace(_outputWarning.Text));
         _trayStop.Enabled = _running && !transitioning;
         _trayExit.Enabled = !transitioning;
     }

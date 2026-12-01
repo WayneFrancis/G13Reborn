@@ -2350,3 +2350,24 @@ var editUnavailable = await CompanionEditHttpFixture("503 Service Unavailable", 
 Check(editUnavailable.Error is InvalidDataException, "Server failure is not treated as definitive rejection");
 var editMalformed = await CompanionEditHttpFixture("200 OK", "{}", companionFixture.Actions[0]);
 Check(editMalformed.Error is InvalidDataException, "Malformed acknowledgment is not success");
+
+
+var filteredCompanionRows = MinecraftCompanionView.FilterAndSort(companionFixture.Actions,
+    "inventory", 0, null, 1, 0, false);
+Check(filteredCompanionRows.Count == 1 && filteredCompanionRows[0].Id == "key.inventory",
+    "Companion column search and bound filter compose");
+Check(MinecraftCompanionView.FilterAndSort(companionFixture.Actions, "", -1, "Test", 2, 0, true)
+    .Single().Id == "key.test", "Companion category and unbound filter compose");
+Check(MinecraftCompanionView.FilterAndSort(companionFixture.Actions, "", -1, null, 0, 0, true)
+    .Select(a => a.Id).SequenceEqual(new[] { "key.test", "key.inventory" }), "Companion descending view sort");
+Check(MinecraftCompanionView.FromVirtualKey(0x7c) == "key.keyboard.f13" &&
+    MinecraftCompanionView.FromVirtualKey(0x87) == "key.keyboard.f24" &&
+    MinecraftCompanionView.FromVirtualKey(0x42) == "key.keyboard.b" &&
+    MinecraftCompanionView.FromVirtualKey(0x21) == "key.keyboard.page.up" &&
+    MinecraftCompanionView.FromVirtualKey(0x61) == null,
+    "Companion capture maps Windows ordinary VKs, not keypad/scancode aliases");
+Check(MinecraftCompanionView.NormalizeInput(".B") == "key.keyboard.b" &&
+    MinecraftCompanionView.NormalizeInput("F19") == "key.keyboard.f19" &&
+    MinecraftCompanionView.NormalizeInput("(unbound)") == "" &&
+    MinecraftCompanionView.SupportedChoices.Skip(1).All(MinecraftCompanionClient.SupportedInput),
+    "Companion typed aliases and complete supported choice list");

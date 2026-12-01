@@ -8,7 +8,22 @@ internal sealed class MinecraftCompanionDialog : Form
         PlaceholderText = "64-character pairing token" };
     private readonly Button _read = new() { Text = "Read live actions", AutoSize = true };
     private readonly Button _edit = new() { Text = "Change selected binding...", AutoSize = true, Enabled = false };
-    private readonly TextBox _search = new() { Width = 285, PlaceholderText = "Filter actions" };
+    private readonly TextBox _search = new() { Width = 220, PlaceholderText = "Filter text" };
+    private readonly ComboBox _searchColumn = new() { Width = 125, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _category = new() { Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _bound = new() { Width = 95, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly Button _clearFilters = new() { Text = "Clear filters", AutoSize = true };
+    private bool _rendering;
+    private int _sortColumn = -1;
+    private bool _descending;
+    private string? _selectedId;
+    private string? _topId;
+    private int _topIndex;
+    private int _currentColumn;
+    private sealed record CategoryFilter(string? Value)
+    {
+        public override string ToString() => Value ?? "All categories";
+    }
     private readonly Label _status = new() { AutoSize = true, Padding = new Padding(4),
         Text = "Not connected. Requires the separately built compatible Minecraft companion mod." };
     private readonly Label _permission = new() { AutoSize = true, Padding = new Padding(4),
@@ -30,7 +45,8 @@ internal sealed class MinecraftCompanionDialog : Form
         Size = new Size(1080, 650);
         MinimumSize = new Size(750, 430);
         StartPosition = FormStartPosition.CenterParent;
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8) };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(8) };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -43,37 +59,75 @@ internal sealed class MinecraftCompanionDialog : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         bar.Controls.AddRange(new Control[] { new Label { Text = "Port", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _port, new Label { Text = "Token", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
-            _token, _read, _edit, _search });
+            _token, _read, _edit });
         root.Controls.Add(bar, 0, 1);
-        root.Controls.Add(_status, 0, 2);
-        root.Controls.Add(_permission, 0, 3);
-        root.Controls.Add(_result, 0, 4);
+        _searchColumn.Items.AddRange(new object[] { "All columns", "Action", "Category", "Input", "Modifier", "Context", "Bound", "Action ID" });
+        _searchColumn.SelectedIndex = 0;
+        _category.Items.Add(new CategoryFilter(null));
+        _category.SelectedIndex = 0;
+        _bound.Items.AddRange(new object[] { "All", "Bound", "Unbound" });
+        _bound.SelectedIndex = 0;
+        var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+        filters.Controls.AddRange(new Control[] { _searchColumn, _search, _category, _bound, _clearFilters });
+        root.Controls.Add(filters, 0, 2);
+        root.Controls.Add(_status, 0, 3);
+        root.Controls.Add(_permission, 0, 4);
+        root.Controls.Add(_result, 0, 5);
         foreach (var name in new[] { "Action", "Category", "Input", "Modifier", "Context", "Bound", "Action ID" })
             _grid.Columns.Add(name, name);
         _grid.Columns[0].FillWeight = 150;
         _grid.Columns[6].FillWeight = 170;
-        root.Controls.Add(_grid, 0, 5);
+        foreach (DataGridViewColumn column in _grid.Columns)
+            column.SortMode = DataGridViewColumnSortMode.Programmatic;
+        root.Controls.Add(_grid, 0, 6);
         _read.Click += async (_, _) => await ReadAsync();
         _edit.Click += async (_, _) => await EditAsync();
         _grid.MultiSelect = false;
-        _grid.SelectionChanged += (_, _) => UpdateEditState();
+        _grid.SelectionChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            if (SelectedAction() is { } selected) _selectedId = selected.Id;
+            UpdateEditState();
+        };
+        _grid.ColumnHeaderMouseClick += (_, e) =>
+        {
+            if (e.ColumnIndex < 0) return;
+            _descending = _sortColumn == e.ColumnIndex && !_descending;
+            _sortColumn = e.ColumnIndex;
+            Render();
+        };
         _port.ValueChanged += (_, _) => ResetPairing();
         _token.TextChanged += (_, _) => ResetPairing();
         _search.TextChanged += (_, _) => Render();
+        _searchColumn.SelectedIndexChanged += (_, _) => Render();
+        _category.SelectedIndexChanged += (_, _) => Render();
+        _bound.SelectedIndexChanged += (_, _) => Render();
+        _clearFilters.Click += (_, _) =>
+        {
+            _rendering = true;
+            try { _search.Clear(); _searchColumn.SelectedIndex = _category.SelectedIndex = _bound.SelectedIndex = 0; }
+            finally { _rendering = false; }
+            Render();
+        };
         FormClosing += (_, _) => { _pending?.Cancel(); _token.Clear(); };
     }
 
     private void ResetPairing()
     {
         InvalidateSnapshot();
+        _selectedId = _topId = null;
+        _topIndex = _currentColumn = 0;
         _result.Text = "Last edit: none for this pairing.";
         _result.ForeColor = SystemColors.ControlText;
     }
 
     private void InvalidateSnapshot()
     {
+        RememberView();
         _snapshot = null;
-        _grid.Rows.Clear();
+        _rendering = true;
+        try { _grid.Rows.Clear(); }
+        finally { _rendering = false; }
         _edit.Enabled = false;
         _status.Text = "No current snapshot. Read live actions to refresh.";
         _permission.Text = "Edit permission: not checked.";
@@ -108,6 +162,7 @@ internal sealed class MinecraftCompanionDialog : Form
         using var cts = new CancellationTokenSource();
         _pending = cts;
         _read.Enabled = _port.Enabled = _token.Enabled = _edit.Enabled = _search.Enabled = false;
+        SetViewEnabled(false);
         _status.Text = "Checking current Minecraft edit permission and bindings...";
         _permission.Text = "Edit permission: checking...";
         bool sent = false;
@@ -136,23 +191,9 @@ internal sealed class MinecraftCompanionDialog : Form
                 return;
             }
 
-            using var dialog = new Form { Text = "Preview single keybinding change", Size = new Size(600, 250),
-                StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false };
-            var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10) };
-            var choices = new ComboBox { Width = 530, DropDownStyle = ComboBoxStyle.DropDown };
-            choices.Items.AddRange(Enumerable.Range(13, 12).Select(i => (object)$"key.keyboard.f{i}").ToArray());
-            choices.Text = old;
-            var confirm = new Button { Text = "Apply change...", AutoSize = true, DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-            var buttons = new FlowLayoutPanel { AutoSize = true };
-            buttons.Controls.AddRange(new Control[] { confirm, cancel });
-            layout.Controls.AddRange(new Control[] { new Label { Text = $"{action.Description} ({action.Id})", AutoSize = true, MaximumSize = new Size(530, 0) },
-                new Label { Text = "Current: " + DisplayInput(old), AutoSize = true },
-                new Label { Text = "New Minecraft input ID (empty = unbound)", AutoSize = true }, choices, buttons });
-            dialog.Controls.Add(layout);
-            dialog.CancelButton = cancel;
+            using var dialog = new CompanionKeyCaptureDialog(action);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            replacement = choices.Text.Trim().ToLowerInvariant();
+            replacement = dialog.Replacement;
             if (!MinecraftCompanionClient.SupportedInput(replacement) || replacement == old)
             {
                 ShowOutcome("Not applied. Choose a different supported key ID (e.g. key.keyboard.f13, key.keyboard.a, or empty).", MessageBoxIcon.Warning);
@@ -216,6 +257,7 @@ internal sealed class MinecraftCompanionDialog : Form
             if (!IsDisposed && !cts.IsCancellationRequested)
             {
                 _read.Enabled = _port.Enabled = _token.Enabled = _search.Enabled = true;
+                SetViewEnabled(true);
                 UpdateEditState();
             }
         }
@@ -227,7 +269,9 @@ internal sealed class MinecraftCompanionDialog : Form
         using var cts = new CancellationTokenSource();
         _pending = cts;
         _read.Enabled = _port.Enabled = _token.Enabled = _edit.Enabled = false;
-        InvalidateSnapshot();
+        SetViewEnabled(false);
+        // Keep rows in place during the request; stale rows are disabled and
+        // removed only if reading fails. This avoids losing the viewport.
         _status.Text = "Reading local companion snapshot...";
         try
         {
@@ -239,11 +283,14 @@ internal sealed class MinecraftCompanionDialog : Form
         catch (Exception ex)
         {
             if (!cts.IsCancellationRequested && !IsDisposed)
+            {
+                InvalidateSnapshot();
                 _status.Text = "Read failed: " + (ex is System.Text.Json.JsonException
                     ? "Invalid JSON returned by companion." :
                     ex is System.Net.Http.HttpRequestException || ex is IOException
                     ? "Could not read the local companion. Check that it is running on the entered port."
                     : ex.Message);
+            }
         }
         finally
         {
@@ -251,28 +298,95 @@ internal sealed class MinecraftCompanionDialog : Form
             if (!IsDisposed && !cts.IsCancellationRequested)
             {
                 _read.Enabled = _port.Enabled = _token.Enabled = true;
+                SetViewEnabled(true);
                 UpdateEditState();
             }
         }
     }
 
+    private void SetViewEnabled(bool enabled)
+    {
+        _grid.Enabled = _search.Enabled = _searchColumn.Enabled = _category.Enabled =
+            _bound.Enabled = _clearFilters.Enabled = enabled;
+    }
+
+    private void RememberView()
+    {
+        if (_rendering || _grid.Rows.Count == 0) return;
+        if (SelectedAction() is { } selected) _selectedId = selected.Id;
+        if (_grid.CurrentCell is { } cell) _currentColumn = cell.ColumnIndex;
+        int top = _grid.FirstDisplayedScrollingRowIndex;
+        if (top >= 0 && top < _grid.Rows.Count)
+        {
+            _topIndex = top;
+            _topId = (_grid.Rows[top].Tag as CompanionAction)?.Id;
+        }
+    }
+
+    private void UpdateCategories()
+    {
+        string? selected = (_category.SelectedItem as CategoryFilter)?.Value;
+        var categories = _snapshot!.Actions.Select(a => a.Category).Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        var current = _category.Items.Cast<CategoryFilter>().Skip(1).Select(x => x.Value);
+        if (current.SequenceEqual(categories)) return;
+        _category.Items.Clear();
+        _category.Items.Add(new CategoryFilter(null));
+        foreach (var category in categories) _category.Items.Add(new CategoryFilter(category));
+        int index = Array.IndexOf(categories, selected);
+        _category.SelectedIndex = index < 0 ? 0 : index + 1;
+    }
+
     private void Render()
     {
-        if (_snapshot == null) return;
-        var rows = _snapshot.Actions.Where(a => string.IsNullOrWhiteSpace(_search.Text) ||
-            new[] { a.Id, a.Description, a.Category, a.Input, a.Modifier, a.Context }
-                .Any(x => x.Contains(_search.Text.Trim(), StringComparison.OrdinalIgnoreCase))).ToArray();
-        _grid.Rows.Clear();
-        foreach (var row in rows)
+        if (_snapshot == null || _rendering) return;
+        RememberView();
+        _rendering = true;
+        _grid.SuspendLayout();
+        try
         {
-            int index = _grid.Rows.Add(row.Description, row.Category, row.Input, row.Modifier, row.Context,
-                row.Bound ? "Yes" : "No", row.Id);
-            _grid.Rows[index].Tag = row;
+            UpdateCategories();
+            var rows = MinecraftCompanionView.FilterAndSort(_snapshot.Actions, _search.Text,
+                _searchColumn.SelectedIndex - 1, (_category.SelectedItem as CategoryFilter)?.Value,
+                _bound.SelectedIndex, _sortColumn, _descending);
+            _grid.Rows.Clear();
+            int selectedIndex = -1, topIndex = -1;
+            foreach (var row in rows)
+            {
+                int index = _grid.Rows.Add(row.Description, row.Category, row.Input, row.Modifier, row.Context,
+                    row.Bound ? "Yes" : "No", row.Id);
+                _grid.Rows[index].Tag = row;
+                if (row.Id == _selectedId) selectedIndex = index;
+                if (row.Id == _topId) topIndex = index;
+            }
+            foreach (DataGridViewColumn column in _grid.Columns)
+                column.HeaderCell.SortGlyphDirection = column.Index == _sortColumn
+                    ? (_descending ? SortOrder.Descending : SortOrder.Ascending) : SortOrder.None;
+            _grid.CurrentCell = null;
+            _grid.ClearSelection();
+            if (selectedIndex >= 0)
+            {
+                _grid.CurrentCell = _grid.Rows[selectedIndex].Cells[Math.Clamp(_currentColumn, 0, _grid.Columns.Count - 1)];
+                _grid.Rows[selectedIndex].Selected = true;
+            }
+            if (rows.Count > 0)
+            {
+                int desired = topIndex >= 0 ? topIndex : Math.Clamp(_topIndex, 0, rows.Count - 1);
+                int visible = Math.Max(1, _grid.DisplayedRowCount(false));
+                if (selectedIndex >= 0 && (selectedIndex < desired || selectedIndex >= desired + visible))
+                    desired = Math.Max(0, selectedIndex - Math.Min(visible / 2, selectedIndex));
+                _grid.FirstDisplayedScrollingRowIndex = desired;
+            }
+            _permission.Text = "Edit permission (last read): " + MinecraftCompanionClient.PermissionMessage(_snapshot.EditPermission);
+            _permission.ForeColor = _snapshot.EditPermission == CompanionEditPermission.Enabled ? SystemColors.ControlText : Color.DarkRed;
+            _status.Text = $"Snapshot: Minecraft {_snapshot.MinecraftVersion} | loader {_snapshot.LoaderVersion} | " +
+                $"companion {_snapshot.CompanionVersion} | {rows.Count}/{_snapshot.Actions.Count} actions. Read again to refresh.";
         }
-        _grid.ClearSelection();
-        _permission.Text = "Edit permission (last read): " + MinecraftCompanionClient.PermissionMessage(_snapshot.EditPermission);
-        _permission.ForeColor = _snapshot.EditPermission == CompanionEditPermission.Enabled ? SystemColors.ControlText : Color.DarkRed;
-        _status.Text = $"Snapshot: Minecraft {_snapshot.MinecraftVersion} | loader {_snapshot.LoaderVersion} | " +
-            $"companion {_snapshot.CompanionVersion} | {rows.Length}/{_snapshot.Actions.Count} actions. Read again to refresh.";
+        finally
+        {
+            _grid.ResumeLayout();
+            _rendering = false;
+            UpdateEditState();
+        }
     }
 }

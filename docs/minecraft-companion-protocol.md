@@ -1,7 +1,7 @@
 
 # Experimental Minecraft companion protocol v1 (read-only)
 
-This is a proposed contract and a tested desktop-client implementation, not a shipped Minecraft mod. The exact installed Minecraft and loader versions must be confirmed before selecting Java/NeoForge APIs. No runtime compatibility or actual game action enumeration is established by the desktop tests.
+This contract now has a tested desktop client and an experimental version-pinned Java implementation in minecraft-companion (Minecraft 1.21.1 / NeoForge 21.1.266). Runtime compatibility and actual game action enumeration remain unverified until game testing.
 
 ## Local pairing and lifecycle
 

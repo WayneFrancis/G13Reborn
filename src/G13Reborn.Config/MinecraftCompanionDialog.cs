@@ -9,7 +9,7 @@ internal sealed class MinecraftCompanionDialog : Form
     private readonly Button _read = new() { Text = "Read live actions", AutoSize = true };
     private readonly TextBox _search = new() { Width = 285, PlaceholderText = "Filter actions" };
     private readonly Label _status = new() { AutoSize = true, Padding = new Padding(4),
-        Text = "Not connected. Requires a compatible companion mod; none is bundled yet." };
+        Text = "Not connected. Requires the separately built compatible Minecraft companion mod." };
     private readonly DataGridView _grid = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,

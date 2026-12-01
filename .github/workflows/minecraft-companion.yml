@@ -1,0 +1,44 @@
+
+name: Minecraft companion build
+on:
+  push:
+    paths:
+      - 'minecraft-companion/**'
+      - '.github/workflows/minecraft-companion.yml'
+  pull_request:
+    paths:
+      - 'minecraft-companion/**'
+      - '.github/workflows/minecraft-companion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: minecraft-companion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Loopback protocol smoke tests (no Minecraft)
+        run: |
+          mkdir -p /tmp/g13-companion-test
+          javac -d /tmp/g13-companion-test src/main/java/io/github/waynefrancis/g13companion/LocalActionServer.java src/test/java/io/github/waynefrancis/g13companion/LocalActionServerSmoke.java
+          java -cp /tmp/g13-companion-test io.github.waynefrancis.g13companion.LocalActionServerSmoke
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+      - name: Build against NeoForge 21.1.266
+        run: gradle --no-daemon build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: g13reborn-minecraft-companion-1.21.1
+          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.1.0.jar
+          if-no-files-found: error

@@ -1,0 +1,67 @@
+package io.github.waynefrancis.g13companion;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import java.io.IOException;
+
+final class PairingScreen extends Screen {
+    private final Screen parent;
+    private final CompanionMod mod;
+    private Button startStop;
+    private Button copy;
+    private String status = "";
+
+    PairingScreen(Screen parent, CompanionMod mod) {
+        super(Component.literal("G13Reborn companion"));
+        this.parent = parent;
+        this.mod = mod;
+    }
+
+    @Override protected void init() {
+        int x = width / 2 - 110;
+        int y = height / 2 - 20;
+        startStop = addRenderableWidget(Button.builder(Component.literal("Start local pairing"), b -> {
+            if (mod.server() != null) {
+                mod.stop();
+                status = "Pairing stopped; previous token is invalid.";
+            } else {
+                try { mod.start(); status = "Local pairing enabled."; }
+                catch (IOException e) { status = "Unable to open local listener."; }
+            }
+            updateButtons();
+        }).bounds(x, y, 220, 20).build());
+        copy = addRenderableWidget(Button.builder(Component.literal("Copy pairing token"), b -> {
+            var server = mod.server();
+            if (server != null) {
+                minecraft.keyboardHandler.setClipboard(server.token());
+                status = "Token copied. Paste into G13Reborn; keep it private.";
+            }
+        }).bounds(x, y + 24, 220, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+            .bounds(x, y + 52, 220, 20).build());
+        updateButtons();
+    }
+
+    private void updateButtons() {
+        boolean running = mod.server() != null;
+        startStop.setMessage(Component.literal(running ? "Stop local pairing" : "Start local pairing"));
+        copy.active = running;
+    }
+
+    @Override public void tick() { updateButtons(); }
+
+    @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        super.render(graphics, mouseX, mouseY, partialTick);
+        var server = mod.server();
+        int center = width / 2;
+        graphics.drawCenteredString(font, title, center, 12, 0xffffff);
+        graphics.drawCenteredString(font, "Read-only. Local computer only. No key changes.", center, height / 2 - 58, 0xffffff);
+        graphics.drawCenteredString(font, server == null ? "Listener disabled" :
+            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 42, 0xffffff);
+        graphics.drawCenteredString(font, status, center, height / 2 + 82, 0xffffff);
+    }
+
+    @Override public void onClose() { minecraft.setScreen(parent); }
+}

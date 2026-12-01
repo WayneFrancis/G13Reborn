@@ -1,0 +1,19 @@
+
+# G13Reborn Minecraft Companion (experimental)
+
+Target: ATM10 8.6 manifest, Minecraft 1.21.1, NeoForge 21.1.266, Java 21. Exact dependency ranges deliberately limit this initial experiment. No repository license has been chosen; the required mod metadata license field is a placeholder, not a grant.
+
+Build with JDK 21 and Gradle 9.2.1:
+
+```powershell
+cd minecraft-companion
+gradle --no-daemon build
+```
+
+Alternatively use the JAR artifact from a successful **Minecraft companion build** workflow on the feature branch. The artifact is an experimental client mod, not a tested release. Do not install it on a dedicated server. Copy the JAR into a duplicate/test instance's mods directory with the game closed; keep the original instance unchanged. Launch and verify the versions first.
+
+In Minecraft's Mods screen, select **G13Reborn Minecraft Companion** > **Config**. Click **Start local pairing**, note the displayed port, and click **Copy pairing token**. In G13Reborn choose **Minecraft companion...**, enter the port, paste the token, and choose **Read live actions**. Return to the same Minecraft config screen and **Stop local pairing** when finished. Closing the config screen alone leaves pairing active; the game shutdown event stops it. Clear clipboard contents if desired. The token is not saved or logged by this mod.
+
+Read-only snapshot of the client's registered Options.keyMappings array; not all mod-specific actions are necessarily registered there. Unknown conflict contexts are explicitly unknown. Duplicate stable action IDs or invalid/oversized metadata fail the snapshot rather than choosing a mapping. No game bindings, files, inputs or joystick states are changed. No automatic listener or dedicated-server integration. The protocol test uses a fake snapshot provider, not the game.
+
+References: [official NeoForge 1.21.1 MDK](https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle), [NeoForge key mappings](https://docs.neoforged.net/docs/1.21.1/misc/keymappings/), [1.21.1 API reference](https://lexxie.dev/neoforge/1.21.1/net/minecraft/client/KeyMapping.html), [protocol contract](../docs/minecraft-companion-protocol.md).

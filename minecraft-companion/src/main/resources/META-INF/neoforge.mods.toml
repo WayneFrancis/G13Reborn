@@ -1,0 +1,21 @@
+
+modLoader="javafml"
+loaderVersion="[4,)"
+license="Not specified"
+[[mods]]
+modId="g13companion"
+version="0.1.0"
+displayName="G13Reborn Minecraft Companion"
+description='''Experimental opt-in local read-only action enumeration for G13Reborn.'''
+[[dependencies.g13companion]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.266]"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.g13companion]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"

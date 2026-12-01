@@ -1,0 +1,16 @@
+
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+group = 'io.github.waynefrancis'
+version = '0.1.0'
+base { archivesName = 'g13reborn-minecraft-companion' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+neoForge {
+    version = '21.1.266'
+    mods {
+        g13companion { sourceSet sourceSets.main }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

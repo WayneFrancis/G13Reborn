@@ -1,6 +1,7 @@
 package io.github.waynefrancis.g13companion;
 
 import com.google.gson.*;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -39,7 +40,7 @@ public final class CompanionMod {
     void start() throws IOException {
         stop();
         Minecraft client = Minecraft.getInstance();
-        server = new LocalActionServer(() -> requestSnapshot(client));
+        server = new LocalActionServer(() -> requestSnapshot(client), body -> requestRebind(client, body));
     }
 
     void stop() {
@@ -54,6 +55,69 @@ public final class CompanionMod {
             catch (RuntimeException e) { future.completeExceptionally(e); }
         });
         return future;
+    }
+
+    private CompletableFuture<Integer> requestRebind(Minecraft client, byte[] body) {
+        var future = new CompletableFuture<Integer>();
+        // Capture this exact listener: a queued request from a stopped/restarted
+        // session must not become valid under a new pairing.
+        LocalActionServer session = server;
+        client.execute(() -> {
+            if (future.isDone()) return;
+            try {
+                if (session == null || server != session || !session.running() ||
+                    !(client.screen instanceof PairingScreen screen) || !screen.editsAllowed() ||
+                    client.level != null || client.getConnection() != null) {
+                    future.complete(403); return;
+                }
+                var request = RebindRequest.parse(body);
+                KeyMapping selected = null;
+                var mappings = client.options.keyMappings;
+                for (KeyMapping mapping : mappings) {
+                    if (!mapping.getName().equals(request.id())) continue;
+                    if (selected != null) { future.complete(409); return; }
+                    selected = mapping;
+                }
+                if (selected == null || selected.getKeyModifier() != KeyModifier.NONE ||
+                    !input(selected).equals(request.expected())) {
+                    future.complete(409); return;
+                }
+                // Require both old and new input to be unique (or unbound), even
+                // across different contexts, so the reverse edit is possible.
+                for (KeyMapping mapping : mappings) {
+                    if (mapping == selected || mapping.isUnbound()) continue;
+                    String key = input(mapping);
+                    if (key.equals(request.expected()) || key.equals(request.replacement())) {
+                        future.complete(409); return;
+                    }
+                }
+                InputConstants.Key replacement = request.replacement().isEmpty() ?
+                    InputConstants.UNKNOWN : InputConstants.getKey(request.replacement());
+                if (!request.replacement().isEmpty() && !replacement.getName().equals(request.replacement())) {
+                    future.complete(400); return;
+                }
+                if (future.isDone() || !session.running()) return;
+                // No simulated press. Use the same mapping API as the game and
+                // save through Options; no external options.txt writes.
+                var old = selected.getKey();
+                try {
+                    selected.setKeyModifierAndCode(KeyModifier.NONE, replacement);
+                    KeyMapping.resetMapping();
+                    client.options.save();
+                } catch (RuntimeException e) {
+                    selected.setKeyModifierAndCode(KeyModifier.NONE, old);
+                    KeyMapping.resetMapping();
+                    throw e;
+                }
+                future.complete(200);
+            } catch (IllegalArgumentException e) { future.complete(400); }
+            catch (RuntimeException e) { future.completeExceptionally(e); }
+        });
+        return future;
+    }
+
+    private static String input(KeyMapping mapping) {
+        return mapping.isUnbound() ? "" : mapping.getKey().getName();
     }
 
     private byte[] snapshot(Minecraft client) {

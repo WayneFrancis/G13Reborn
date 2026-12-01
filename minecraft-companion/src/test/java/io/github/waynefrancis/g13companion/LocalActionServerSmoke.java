@@ -26,10 +26,34 @@ public final class LocalActionServerSmoke {
             server.close();
             check(!server.running(), "Explicit stop closes listener");
         }
+        var rebindCalls = new AtomicInteger();
+        try (var editable = new LocalActionServer(() -> CompletableFuture.completedFuture(new byte[0]), bytes -> {
+            rebindCalls.incrementAndGet();
+            try { RebindRequest.parse(bytes); return CompletableFuture.completedFuture(200); }
+            catch (IllegalArgumentException e) { return CompletableFuture.completedFuture(400); }
+        })) {
+            String valid = "key.inventory\nkey.keyboard.e\nkey.keyboard.f13";
+            check(post(editable, "bad", valid).startsWith("HTTP/1.1 401"), "Unauthenticated edit rejected");
+            check(post(editable, editable.token(), valid).startsWith("HTTP/1.1 200"), "Authenticated rebind route");
+            check(post(editable, editable.token(), "key.inventory\nkey.keyboard.e\nkey.mouse.left").startsWith("HTTP/1.1 400"), "Unsupported input rejected");
+            check(post(editable, editable.token(), valid + "\nextra").startsWith("HTTP/1.1 400"), "Extra fields rejected");
+            check(rebindCalls.get() == 3, "Unauthorized edit never reaches handler");
+        }
         try (var restarted = new LocalActionServer(() -> new CompletableFuture<>())) {
             check(!oldToken.equals(restarted.token()), "Token rotates");
             check(request(restarted, "GET", oldToken, "").startsWith("HTTP/1.1 401"), "Old token invalid");
             check(request(restarted, "GET", restarted.token(), "").startsWith("HTTP/1.1 503"), "Snapshot deadline");
+        }
+    }
+    private static String post(LocalActionServer server, String token, String body) throws IOException {
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(6000);
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            socket.getOutputStream().write(("POST /v1/rebind HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() +
+                "\r\nAuthorization: Bearer " + token + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
+                bytes.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().write(bytes);
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         }
     }
     private static String request(LocalActionServer server, String method, String token, String extra) throws IOException {

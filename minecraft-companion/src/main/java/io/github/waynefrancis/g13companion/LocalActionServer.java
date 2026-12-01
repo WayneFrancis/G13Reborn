@@ -8,6 +8,7 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import java.util.function.Function;
 
 /** Single-request, bounded, loopback-only HTTP subset for protocol v1. No game API calls here. */
 final class LocalActionServer implements AutoCloseable {
@@ -15,13 +16,20 @@ final class LocalActionServer implements AutoCloseable {
     private final ServerSocket listener;
     private final String token;
     private final Supplier<CompletableFuture<byte[]>> snapshot;
+    private final Function<byte[], CompletableFuture<Integer>> rebind;
     private final ScheduledExecutorService deadlines;
     private final Thread worker;
     private volatile boolean closed;
     private Socket active;
 
     LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot) throws IOException {
+        this(snapshot, null);
+    }
+
+    LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
+                      Function<byte[], CompletableFuture<Integer>> rebind) throws IOException {
         this.snapshot = Objects.requireNonNull(snapshot);
+        this.rebind = rebind;
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         token = HexFormat.of().formatHex(secret);
@@ -80,7 +88,8 @@ final class LocalActionServer implements AutoCloseable {
         byte[] header = readHeader(in);
         if (header == null) { respond(out, 400, "Bad Request", new byte[0]); return; }
         String[] lines = new String(header, StandardCharsets.US_ASCII).split("\r\n");
-        if (lines.length == 0 || !lines[0].equals("GET /v1/actions HTTP/1.1")) {
+        boolean edit = lines.length > 0 && lines[0].equals("POST /v1/rebind HTTP/1.1") && rebind != null;
+        if (lines.length == 0 || (!edit && !lines[0].equals("GET /v1/actions HTTP/1.1"))) {
             respond(out, 404, "Not Found", new byte[0]); return;
         }
         Map<String,String> fields = new HashMap<>();
@@ -94,7 +103,7 @@ final class LocalActionServer implements AutoCloseable {
         }
         if (!("127.0.0.1:" + port()).equals(fields.get("host")) ||
             fields.containsKey("origin") || fields.containsKey("transfer-encoding") ||
-            (fields.containsKey("content-length") && !"0".equals(fields.get("content-length")))) {
+            (!edit && fields.containsKey("content-length") && !"0".equals(fields.get("content-length")))) {
             respond(out, 403, "Forbidden", new byte[0]); return;
         }
         byte[] actual = fields.getOrDefault("authorization", "").getBytes(StandardCharsets.US_ASCII);
@@ -103,12 +112,48 @@ final class LocalActionServer implements AutoCloseable {
             respond(out, 401, "Unauthorized", new byte[0]); return;
         }
         if (closed) return;
+        if (edit) {
+            handleRebind(in, out, fields);
+            return;
+        }
         CompletableFuture<byte[]> future = null;
         try {
             future = snapshot.get();
             byte[] body = future.get(2, TimeUnit.SECONDS);
             if (body == null || body.length > MAX_BYTES) throw new IllegalStateException("Invalid snapshot");
             if (!closed) respond(out, 200, "OK", body);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            if (!closed) respond(out, 503, "Service Unavailable", new byte[0]);
+        } finally { if (future != null) future.cancel(false); }
+    }
+
+    private void handleRebind(InputStream in, OutputStream out, Map<String,String> fields) throws IOException {
+        String type = fields.getOrDefault("content-type", "");
+        String length = fields.getOrDefault("content-length", "");
+        if (!type.equalsIgnoreCase("text/plain; charset=utf-8") || !length.matches("[1-9][0-9]{0,3}")) {
+            respond(out, 400, "Bad Request", new byte[0]); return;
+        }
+        int count = Integer.parseInt(length);
+        if (count > 4096) { respond(out, 413, "Payload Too Large", new byte[0]); return; }
+        byte[] body = in.readNBytes(count);
+        if (body.length != count || closed) return;
+        CompletableFuture<Integer> future = null;
+        try {
+            future = rebind.apply(body);
+            int code = future.get(2, TimeUnit.SECONDS);
+            if (!closed) {
+                String reason = switch (code) {
+                    case 200 -> "OK";
+                    case 400 -> "Bad Request";
+                    case 403 -> "Forbidden";
+                    case 409 -> "Conflict";
+                    default -> "Service Unavailable";
+                };
+                respond(out, code, reason, code == 200
+                    ? "{\"status\":\"applied\"}".getBytes(StandardCharsets.UTF_8) : new byte[0]);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | TimeoutException | RuntimeException e) {

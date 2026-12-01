@@ -759,3 +759,8 @@ Double-click the G13Reborn notification-area icon (it may appear in the Windows 
 ### Version-pinned experimental Minecraft client mod
 
 Source is in [minecraft-companion](minecraft-companion/README.md), targeting the supplied ATM10 8.6 manifest (Minecraft 1.21.1 / NeoForge 21.1.266). Build/test via the separate Minecraft companion workflow; no Minecraft dependencies in the Windows solution. Explicit local pairing from the mod configuration screen, read-only game-thread snapshot, no keybinding mutation or joystick dispatch. No mod installed automatically. Test only in a duplicate instance first; consult workflow result before using its JAR.
+
+
+### Experimental single-key editing (companion 0.2.0)
+
+User verified 0.1.0 launches in ATM10 and reflects changed bindings immediately. The 0.2.0 experiment adds a separate explicitly authorized single-action edit. Stay disconnected at Minecraft's companion config screen, start pairing, then Enable keybinding edits. In the desktop dialog read live actions, select an eligible unmodified mapping, choose Change selected binding..., preview and confirm. Enter an ordinary supported Minecraft key ID (e.g. key.keyboard.f13) or empty for unbound. Both old and new keys must be unique across registered mappings (unbound exempt); server rechecks expected current input and authorization on the game thread. Save is requested through Minecraft Options.save; reread verifies in-memory value, not disk durability. Reverse by selecting original ID. No modifier edits, scancodes, mouse changes, batch edits, joystick dispatch or gameplay edits. Disable edits or leave screen to revoke permission. After timeout, refresh before retrying. Test persistence by restarting game and reverse the test change. No raw file edits.

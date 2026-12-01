@@ -11,6 +11,9 @@ final class PairingScreen extends Screen {
     private final CompanionMod mod;
     private Button startStop;
     private Button copy;
+    private Button edits;
+    private boolean allowEdits;
+    private LocalActionServer editSession;
     private String status = "";
 
     PairingScreen(Screen parent, CompanionMod mod) {
@@ -24,6 +27,8 @@ final class PairingScreen extends Screen {
         int y = height / 2 - 20;
         startStop = addRenderableWidget(Button.builder(Component.literal("Start local pairing"), b -> {
             if (mod.server() != null) {
+                allowEdits = false;
+                editSession = null;
                 mod.stop();
                 status = "Pairing stopped; previous token is invalid.";
             } else {
@@ -39,8 +44,14 @@ final class PairingScreen extends Screen {
                 status = "Token copied. Paste into G13Reborn; keep it private.";
             }
         }).bounds(x, y + 24, 220, 20).build());
+        edits = addRenderableWidget(Button.builder(Component.literal("Enable keybinding edits"), b -> {
+            allowEdits = !editsAllowed();
+            editSession = allowEdits ? mod.server() : null;
+            status = allowEdits ? "Edits enabled while this screen stays open." : "Read-only mode.";
+            updateButtons();
+        }).bounds(x, y + 48, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-            .bounds(x, y + 52, 220, 20).build());
+            .bounds(x, y + 72, 220, 20).build());
         updateButtons();
     }
 
@@ -48,19 +59,31 @@ final class PairingScreen extends Screen {
         boolean running = mod.server() != null;
         startStop.setMessage(Component.literal(running ? "Stop local pairing" : "Start local pairing"));
         copy.active = running;
+        edits.active = running && minecraft.level == null && minecraft.getConnection() == null;
+        edits.setMessage(Component.literal(editsAllowed() ? "Disable keybinding edits" : "Enable keybinding edits"));
+    }
+
+    boolean editsAllowed() {
+        return allowEdits && editSession != null && editSession == mod.server();
     }
 
     @Override public void tick() { updateButtons(); }
+    @Override public void removed() {
+        allowEdits = false;
+        editSession = null;
+        super.removed();
+    }
 
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
         var server = mod.server();
         int center = width / 2;
         graphics.drawCenteredString(font, title, center, 12, 0xffffff);
-        graphics.drawCenteredString(font, "Read-only. Local computer only. No key changes.", center, height / 2 - 58, 0xffffff);
+        graphics.drawCenteredString(font, editsAllowed() ? "Keybinding edits enabled — disconnected only." :
+            "Read-only by default. Local computer only.", center, height / 2 - 58, 0xffffff);
         graphics.drawCenteredString(font, server == null ? "Listener disabled" :
             "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 42, 0xffffff);
-        graphics.drawCenteredString(font, status, center, height / 2 + 82, 0xffffff);
+        graphics.drawCenteredString(font, status, center, height / 2 + 102, 0xffffff);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

@@ -17,3 +17,8 @@ In Minecraft's Mods screen, select **G13Reborn Minecraft Companion** > **Config*
 Read-only snapshot of the client's registered Options.keyMappings array; not all mod-specific actions are necessarily registered there. Unknown conflict contexts are explicitly unknown. Duplicate stable action IDs or invalid/oversized metadata fail the snapshot rather than choosing a mapping. No game bindings, files, inputs or joystick states are changed. No automatic listener or dedicated-server integration. The protocol test uses a fake snapshot provider, not the game.
 
 References: [official NeoForge 1.21.1 MDK](https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle), [NeoForge key mappings](https://docs.neoforged.net/docs/1.21.1/misc/keymappings/), [1.21.1 API reference](https://lexxie.dev/neoforge/1.21.1/net/minecraft/client/KeyMapping.html), [protocol contract](../docs/minecraft-companion-protocol.md).
+
+
+## 0.2.0 single-action editing experiment
+
+Build with the locally generated wrapper (`./gradlew.bat build` on Windows) or installed Gradle. The wrapper files are not yet tracked in this repository; if you generated them locally, review and commit them separately. Close Minecraft and replace the old 0.1.0 JAR with the 0.2.0 JAR, never keep both. Start pairing in the mod config screen while disconnected and click Enable keybinding edits. Keep this screen open while using the desktop editor. Preview a single supported unmodified key, confirm, refresh, and reverse using the original ID. Shared old or new keys are refused. Minecraft saves via its own Options API; verify persistence separately. Leaving the screen disables edits, not read-only pairing. See the protocol document for restrictions and ambiguous timeout handling.

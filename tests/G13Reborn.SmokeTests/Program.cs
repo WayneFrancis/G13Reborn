@@ -2280,3 +2280,16 @@ Check(redirectCompanionHttp.Error is InvalidDataException && redirectCompanionHt
     "Companion client does not follow redirect");
 var invalidCompanionHttp = await CompanionHttpFixture("200 OK", "{}");
 Check(invalidCompanionHttp.Error is InvalidDataException, "Invalid successful HTTP response is rejected");
+
+
+// Rebinding client validation: unsupported modifiers, keys and no-op edits never connect.
+Check(MinecraftCompanionClient.SupportedInput("key.keyboard.f24") &&
+    MinecraftCompanionClient.SupportedInput("key.keyboard.e") &&
+    MinecraftCompanionClient.SupportedInput("") &&
+    !MinecraftCompanionClient.SupportedInput("key.keyboard.f25") &&
+    !MinecraftCompanionClient.SupportedInput("key.keyboard.e\n"), "Restricted rebind input IDs");
+bool invalidRebindRejected = false;
+try { await MinecraftCompanionClient.RebindAsync(37613, new string('a', 64),
+    companionFixture.Actions[0] with { Modifier = "CONTROL" }, "key.keyboard.f13"); }
+catch (ArgumentException) { invalidRebindRejected = true; }
+Check(invalidRebindRejected, "Modified key rebind rejected before connection");

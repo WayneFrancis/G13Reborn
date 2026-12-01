@@ -17,6 +17,8 @@ final class JoystickDiagnosticsScreen extends Screen {
     private final TreeMap<Integer, JoystickObservation> observations = new TreeMap<>();
     private final Map<Integer, String> axesText = new HashMap<>();
     private final Map<Integer, Boolean> gamepad = new HashMap<>();
+    private final TreeMap<Integer, String> skipped = new TreeMap<>();
+    private int detected;
     private int selected = -1;
     private String status = "";
     private Button previous, next, reset, copy;
@@ -50,27 +52,36 @@ final class JoystickDiagnosticsScreen extends Screen {
 
     private void poll() {
         Set<Integer> present = new HashSet<>();
+        detected = 0;
+        skipped.clear();
         try {
             for (int slot = GLFW.GLFW_JOYSTICK_1; slot <= GLFW.GLFW_JOYSTICK_LAST; slot++) {
                 if (!GLFW.glfwJoystickPresent(slot)) continue;
+                detected++;
                 String name = Objects.toString(GLFW.glfwGetJoystickName(slot), "(unknown)");
                 String guid = Objects.toString(GLFW.glfwGetJoystickGUID(slot), "(unknown)");
                 // Copy each native array immediately. The API owns its memory.
                 ByteBuffer buttons = GLFW.glfwGetJoystickButtons(slot);
-                if (buttons == null || buttons.remaining() > 512) continue;
+                if (buttons == null || buttons.remaining() > 512) {
+                    skipped.put(slot, clean(name) + ": button array unavailable or exceeds diagnostic limit");
+                    continue;
+                }
                 int count = buttons.remaining();
                 BitSet held = new BitSet(count);
                 for (int i = 0; i < count; i++)
                     if (buttons.get(buttons.position() + i) == GLFW.GLFW_PRESS) held.set(i);
                 FloatBuffer axes = GLFW.glfwGetJoystickAxes(slot);
                 int axisCount = axes == null ? 0 : axes.remaining();
-                if (axisCount > 64) continue;
+                if (axisCount > 64) { skipped.put(slot, clean(name) + ": axis count exceeds diagnostic limit"); continue; }
                 StringJoiner axisValues = new StringJoiner(", ");
                 for (int i = 0; i < axisCount; i++)
                     axisValues.add(String.format(Locale.ROOT, "%.2f", axes.get(axes.position() + i)));
                 ByteBuffer hats = GLFW.glfwGetJoystickHats(slot);
                 int hatCount = hats == null ? 0 : hats.remaining();
-                if (hatCount > 64 || !GLFW.glfwJoystickPresent(slot)) continue;
+                if (hatCount > 64 || !GLFW.glfwJoystickPresent(slot)) {
+                    skipped.put(slot, clean(name) + ": hat count exceeds limit or device disappeared during query");
+                    continue;
+                }
                 var id = new JoystickObservation.Identity(slot, clean(name), clean(guid), count, axisCount, hatCount);
                 var observed = observations.get(slot);
                 if (observed == null || !observed.identity().equals(id)) {
@@ -90,6 +101,7 @@ final class JoystickDiagnosticsScreen extends Screen {
             axesText.clear();
             gamepad.clear();
             status = "Joystick query failed: " + e.getClass().getSimpleName();
+            skipped.put(-1, status);
         }
         if (!observations.containsKey(selected))
             selected = observations.isEmpty() ? -1 : observations.firstKey();
@@ -112,7 +124,8 @@ final class JoystickDiagnosticsScreen extends Screen {
     private String report() {
         var out = new StringBuilder("G13Reborn Minecraft joystick diagnostics (read only)\n");
         out.append("GLFW version: ").append(GLFW.glfwGetVersionString()).append('\n');
-        out.append("GLFW-visible devices: ").append(observations.size()).append('\n');
+        out.append("GLFW present slots: ").append(detected).append(" | Readable samples: ").append(observations.size()).append('\n');
+        for (var entry : skipped.entrySet()) out.append("Incomplete slot ").append(entry.getKey()).append(": ").append(entry.getValue()).append('\n');
         out.append("Button numbers below are 1-based raw GLFW array positions, not confirmed vJoy IDs.\n");
         out.append("GLFW may include hat directions as buttons. History is sampled, not an event log.\n");
         for (var entry : observations.entrySet()) {
@@ -139,10 +152,11 @@ final class JoystickDiagnosticsScreen extends Screen {
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(font, title, width / 2, 8, 0xffffff);
-        line(graphics, "GLFW-visible devices: " + observations.size() + " | No inputs dispatched", 24, 0xffffff);
+        line(graphics, "GLFW present: " + detected + " | Readable: " + observations.size() + " | No dispatch", 24, 0xffffff);
         var o = observations.get(selected);
         if (o == null) {
-            line(graphics, "No joystick currently visible to Minecraft.", 39, 0xffcc66);
+            line(graphics, detected == 0 && skipped.isEmpty() ? "No joystick currently visible to Minecraft." :
+                "No complete sample. Copy report for incomplete slots.", 39, 0xffcc66);
         } else {
             var id = o.identity();
             line(graphics, "Slot " + selected + ": " + id.name(), 39, 0xffffff);
@@ -175,6 +189,8 @@ final class JoystickDiagnosticsScreen extends Screen {
         observations.clear();
         axesText.clear();
         gamepad.clear();
+        skipped.clear();
+        detected = 0;
         super.removed();
     }
 }

@@ -2204,3 +2204,79 @@ try
         .Contains("No recognized metadata found"), "Missing metadata does not invent versions");
 }
 finally { if (Directory.Exists(versionFixture)) Directory.Delete(versionFixture, true); }
+
+
+// Companion v1: parser and actual loopback HTTP transport, with a disposable fake server.
+const string companionFixtureJson = """
+{"protocol":1,"minecraftVersion":"fixture-game","loaderVersion":"fixture-loader","companionVersion":"0.1",
+ "actions":[{"id":"key.inventory","description":"Inventory","category":"Gameplay","input":"key.keyboard.e",
+ "modifier":"","context":"in_game","bound":true},{"id":"key.test","description":"Test","category":"Test",
+ "input":"","modifier":"","context":"unknown","bound":false}]}
+""";
+var companionFixture = MinecraftCompanionClient.ParseSnapshot(System.Text.Encoding.UTF8.GetBytes(companionFixtureJson));
+Check(companionFixture.Actions.Count == 2 && !companionFixture.Actions[1].Bound &&
+    companionFixture.Actions[0].Id == "key.inventory", "Companion v1 parses bound and unbound stable action IDs");
+foreach (var bad in new[]
+{
+    companionFixtureJson.Replace("\"protocol\":1", "\"protocol\":2"),
+    companionFixtureJson.Replace("\"protocol\":1", "\"protocol\":1,\"protocol\":1"),
+    companionFixtureJson.Replace("\"key.test\"", "\"key.inventory\""),
+    companionFixtureJson.Replace("\"bound\":true", "\"bound\":\"true\""),
+    companionFixtureJson.Replace("\"key.keyboard.e\"", "\"\""),
+    companionFixtureJson.Replace("\"Inventory\"", "\"Inventory\\nInjected\"")
+})
+{
+    bool rejected = false;
+    try { MinecraftCompanionClient.ParseSnapshot(System.Text.Encoding.UTF8.GetBytes(bad)); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "Reject unsupported version, duplicate fields/IDs or invalid companion action values");
+}
+bool badTokenRejected = false;
+try { await MinecraftCompanionClient.ReadActionsAsync(37613, "not-a-token"); }
+catch (ArgumentException) { badTokenRejected = true; }
+Check(badTokenRejected, "Invalid token rejected before opening network connection");
+
+static async Task<(CompanionSnapshot? Snapshot, Exception? Error, string Request)> CompanionHttpFixture(
+    string status, string body, string extraHeaders = "")
+{
+    using var fixtureTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+    listener.Start();
+    try
+    {
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        string fixtureToken = new string('a', 64);
+        var readTask = MinecraftCompanionClient.ReadActionsAsync(port, fixtureToken, fixtureTimeout.Token);
+        using var accepted = await listener.AcceptTcpClientAsync(fixtureTimeout.Token);
+        using var stream = accepted.GetStream();
+        using var reader = new StreamReader(stream, System.Text.Encoding.ASCII, false, 1024, leaveOpen: true);
+        var requestLines = new List<string>();
+        while (await reader.ReadLineAsync(fixtureTimeout.Token) is { Length: > 0 } line)
+            requestLines.Add(line);
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes(body);
+        byte[] header = System.Text.Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\n" +
+            $"Connection: close\r\n{extraHeaders}\r\n");
+        await stream.WriteAsync(header, fixtureTimeout.Token);
+        await stream.WriteAsync(payload, fixtureTimeout.Token);
+        await stream.FlushAsync(fixtureTimeout.Token);
+        string captured = string.Join("\n", requestLines);
+        try { return (await readTask, null, captured); }
+        catch (Exception ex) { return (null, ex, captured); }
+    }
+    finally { listener.Stop(); }
+}
+
+var validCompanionHttp = await CompanionHttpFixture("200 OK", companionFixtureJson);
+Check(validCompanionHttp.Snapshot?.Actions.Count == 2 &&
+    validCompanionHttp.Request.StartsWith("GET /v1/actions HTTP/1.1") &&
+    validCompanionHttp.Request.Contains("Authorization: Bearer " + new string('a', 64), StringComparison.OrdinalIgnoreCase),
+    "Actual loopback GET transmits explicit bearer authorization");
+var deniedCompanionHttp = await CompanionHttpFixture("401 Unauthorized", "");
+Check(deniedCompanionHttp.Error is InvalidDataException && deniedCompanionHttp.Error.Message.Contains("Pairing rejected"),
+    "Companion authentication failure is not treated as empty actions");
+var redirectCompanionHttp = await CompanionHttpFixture("302 Found", "", "Location: http://127.0.0.1:1/other\r\n");
+Check(redirectCompanionHttp.Error is InvalidDataException && redirectCompanionHttp.Error.Message.Contains("302"),
+    "Companion client does not follow redirect");
+var invalidCompanionHttp = await CompanionHttpFixture("200 OK", "{}");
+Check(invalidCompanionHttp.Error is InvalidDataException, "Invalid successful HTTP response is rejected");

@@ -421,6 +421,14 @@ public sealed class MainForm : Form
         var conflicts = new Button { Text = "Assignment conflicts...", Width = 174, Height = 30 };
         conflicts.Click += (_, _) => ShowAssignmentConflicts();
         sidebar.Controls.Add(conflicts);
+        var companion = new Button { Text = "Minecraft companion...", Width = 174, Height = 30 };
+        companion.Click += (_, _) =>
+        {
+            if (_startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
+            using var dialog = new MinecraftCompanionDialog();
+            dialog.ShowDialog(this);
+        };
+        sidebar.Controls.Add(companion);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
         sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,

@@ -33,12 +33,14 @@ public final class CompanionMod {
         container.registerExtensionPoint(IConfigScreenFactory.class,
             (mc, parent) -> new PairingScreen(parent, this));
         NeoForge.EVENT_BUS.addListener(this::shutdown);
+        NeoForge.EVENT_BUS.addListener(this::clientPreTick);
         NeoForge.EVENT_BUS.addListener(this::clientTick);
     }
 
     private void shutdown(GameShuttingDownEvent event) { inventoryTrial.cancel("Game shutdown."); stop(); }
 
-    private void clientTick(ClientTickEvent.Post event) { inventoryTrial.tick(Minecraft.getInstance()); }
+    private void clientPreTick(ClientTickEvent.Pre event) { inventoryTrial.preTick(Minecraft.getInstance()); }
+    private void clientTick(ClientTickEvent.Post event) { inventoryTrial.postTick(Minecraft.getInstance()); }
 
     InventoryButtonTrial inventoryTrial() { return inventoryTrial; }
 

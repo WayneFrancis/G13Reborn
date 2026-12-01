@@ -47,3 +47,8 @@ Replace 0.5.0 with only 0.6.0. At main menu open companion joystick diagnostics,
 ## 0.7.0 repeatable inventory test
 
 Install only 0.7.0. Select vJoy Device in diagnostics, Configure inventory trial..., Capture joystick button, release all then press desired raw button (e.g. 32), switch Mode to repeatable toggle, arm explicitly, enter disposable private singleplayer. Release and press to open/close; verify holding does not repeat, E remains available, pause/chat/focus changes suspend dispatch and release required afterward. Leaving the world cancels. One-shot mode remains available. No generic mod action support yet.
+
+
+## 0.8.0 registered action trial
+
+Install only 0.8.0. Select vJoy in diagnostics, Configure action trial..., capture raw button 32, cycle Mode to camera perspective, arm, enter disposable private singleplayer world. Release and press repeatedly; normal camera cycle should occur, F5 still works. Hold does not repeat. Menu/focus/world/device guards remain. Copy report after leaving world for verified perspective count. Inventory once/toggle modes retained. This first direct registered mapping experiment uses an access transformer for the per-mapping click counter. No generic mod action selection or held semantics yet.

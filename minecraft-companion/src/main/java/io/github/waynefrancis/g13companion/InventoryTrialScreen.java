@@ -13,13 +13,14 @@ final class InventoryTrialScreen extends Screen {
     private final InventoryButtonTrial trial;
     private final JoystickObservation.Identity device;
     private int button = 1;
-    private boolean repeatable, capturing;
+    private boolean capturing;
+    private InventoryButtonTrial.Mode trialMode = InventoryButtonTrial.Mode.INVENTORY_ONCE;
     private final SingleButtonCapture capture = new SingleButtonCapture();
     private Button choice, mode, captureButton, arm;
     private String message = "";
 
     InventoryTrialScreen(Screen parent, InventoryButtonTrial trial, JoystickObservation.Identity device) {
-        super(Component.literal("Local inventory button trial"));
+        super(Component.literal("Local joystick action trial"));
         this.parent = parent;
         this.trial = trial;
         this.device = device;
@@ -40,11 +41,12 @@ final class InventoryTrialScreen extends Screen {
             updateButtons();
         }).bounds(x, y + 24, 220, 20).build());
         mode = addRenderableWidget(Button.builder(Component.literal("Mode: one shot"), b -> {
-            repeatable = !repeatable;
+            var modes = InventoryButtonTrial.Mode.values();
+            trialMode = modes[(trialMode.ordinal() + 1) % modes.length];
             updateButtons();
         }).bounds(x, y + 48, 220, 20).build());
         arm = addRenderableWidget(Button.builder(Component.literal("Arm trial"), b -> {
-            if (trial.arm(device, button, repeatable)) onClose();
+            if (trial.arm(device, button, trialMode)) onClose();
             else message = trial.status();
         }).bounds(x, y + 72, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
@@ -56,8 +58,13 @@ final class InventoryTrialScreen extends Screen {
         choice.setMessage(Component.literal("Raw button " + button));
         captureButton.setMessage(Component.literal(capturing ? "Cancel capture" : "Capture joystick button"));
         captureButton.active = device.buttons() > 0;
-        mode.setMessage(Component.literal(repeatable ? "Mode: repeatable toggle" : "Mode: one shot"));
-        arm.setMessage(Component.literal(repeatable ? "Arm repeatable trial" : "Arm one-shot trial"));
+        mode.setMessage(Component.literal(switch (trialMode) {
+            case INVENTORY_ONCE -> "Mode: inventory once";
+            case INVENTORY_TOGGLE -> "Mode: inventory toggle";
+            case PERSPECTIVE -> "Mode: camera perspective";
+        }));
+        arm.setMessage(Component.literal(trialMode == InventoryButtonTrial.Mode.INVENTORY_ONCE ?
+            "Arm one-shot trial" : "Arm repeatable trial"));
         arm.active = !capturing && device.buttons() > 0;
     }
 
@@ -110,10 +117,10 @@ final class InventoryTrialScreen extends Screen {
 
     @Override public void render(GuiGraphics graphics, int mx, int my, float partial) {
         super.render(graphics, mx, my, partial);
-        line(graphics, "Inventory trial: " + device.name(), height / 2 - 78);
+        line(graphics, "Joystick trial: " + device.name(), height / 2 - 78);
         line(graphics, "Select or capture a raw button, then explicitly arm.", height / 2 - 64);
         line(graphics, "Private singleplayer only; no keyboard changes.", height / 2 - 52);
-        line(graphics, "Release before each new press; toggle mode opens/closes inventory.", height / 2 - 40);
+        line(graphics, "Release before each press; camera mode uses a registered action.", height / 2 - 40);
         line(graphics, message, height / 2 + 110);
     }
 

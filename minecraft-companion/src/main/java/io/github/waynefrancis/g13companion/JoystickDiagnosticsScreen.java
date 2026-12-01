@@ -25,7 +25,7 @@ final class JoystickDiagnosticsScreen extends Screen {
     private Button previous, next, reset, copy, arm, cancelTrial;
 
     JoystickDiagnosticsScreen(Screen parent, InventoryButtonTrial trial) {
-        super(Component.literal("Joystick diagnostics / inventory trial"));
+        super(Component.literal("Joystick diagnostics / action trial"));
         this.parent = parent;
         this.trial = trial;
     }
@@ -45,7 +45,7 @@ final class JoystickDiagnosticsScreen extends Screen {
             minecraft.keyboardHandler.setClipboard(report());
             status = "Read-only report copied.";
         }).bounds(x + 234, y, 78, 20).build());
-        arm = addRenderableWidget(Button.builder(Component.literal("Configure inventory trial..."), b -> {
+        arm = addRenderableWidget(Button.builder(Component.literal("Configure action trial..."), b -> {
             var o = observations.get(selected);
             if (o != null) minecraft.setScreen(new InventoryTrialScreen(this, trial, o.identity()));
         }).bounds(width / 2 - 155, height - 48, 180, 20).build());

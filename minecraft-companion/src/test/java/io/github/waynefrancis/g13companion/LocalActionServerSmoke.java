@@ -29,6 +29,19 @@ public final class LocalActionServerSmoke {
         check(!gate.sample(true, false) && gate.sample(true, true), "Fresh released-then-pressed edge");
         gate.reset();
         check(!gate.sample(true, true), "Reset suppresses held input");
+        var capture = new SingleButtonCapture();
+        var captureBits = new java.util.BitSet();
+        captureBits.set(31);
+        check(capture.sample(captureBits) == 0, "Capture ignores pre-held button");
+        captureBits.clear();
+        check(capture.sample(captureBits) == 0, "Capture requires neutral");
+        captureBits.set(0); captureBits.set(31);
+        check(capture.sample(captureBits) == 0, "Multiple buttons not captured");
+        captureBits.clear(0);
+        check(capture.sample(captureBits) == 0, "Releasing only one of multiple buttons is not capture");
+        captureBits.clear(); capture.sample(captureBits); captureBits.set(31);
+        check(capture.sample(captureBits) == 32 && capture.sample(captureBits) == 0,
+            "Button 32 captured once following neutral");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

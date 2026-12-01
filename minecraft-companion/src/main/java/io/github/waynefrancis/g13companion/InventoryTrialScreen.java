@@ -4,43 +4,103 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+import java.nio.ByteBuffer;
+import java.util.BitSet;
 
 final class InventoryTrialScreen extends Screen {
     private final Screen parent;
     private final InventoryButtonTrial trial;
     private final JoystickObservation.Identity device;
     private int button = 1;
-    private Button choice;
+    private boolean repeatable, capturing;
+    private final SingleButtonCapture capture = new SingleButtonCapture();
+    private Button choice, mode, captureButton, arm;
     private String message = "";
 
     InventoryTrialScreen(Screen parent, InventoryButtonTrial trial, JoystickObservation.Identity device) {
-        super(Component.literal("One-shot inventory trial"));
+        super(Component.literal("Local inventory button trial"));
         this.parent = parent;
         this.trial = trial;
         this.device = device;
     }
 
     @Override protected void init() {
-        int x = width / 2 - 110, y = height / 2 - 8;
+        int x = width / 2 - 110, y = height / 2 - 30;
         addRenderableWidget(Button.builder(Component.literal("-"), b -> change(-1))
             .bounds(x, y, 30, 20).build());
         choice = addRenderableWidget(Button.builder(Component.literal("Raw button " + button), b -> change(1))
             .bounds(x + 34, y, 152, 20).build());
         addRenderableWidget(Button.builder(Component.literal("+"), b -> change(1))
             .bounds(x + 190, y, 30, 20).build());
-        var arm = addRenderableWidget(Button.builder(Component.literal("Arm one-shot trial"), b -> {
-            if (trial.arm(device, button)) onClose();
-            else message = trial.status();
+        captureButton = addRenderableWidget(Button.builder(Component.literal("Capture joystick button"), b -> {
+            capturing = !capturing;
+            capture.reset();
+            message = capturing ? "Release all buttons, then press one." : "Capture cancelled.";
+            updateButtons();
         }).bounds(x, y + 24, 220, 20).build());
-        arm.active = device.buttons() > 0;
+        mode = addRenderableWidget(Button.builder(Component.literal("Mode: one shot"), b -> {
+            repeatable = !repeatable;
+            updateButtons();
+        }).bounds(x, y + 48, 220, 20).build());
+        arm = addRenderableWidget(Button.builder(Component.literal("Arm trial"), b -> {
+            if (trial.arm(device, button, repeatable)) onClose();
+            else message = trial.status();
+        }).bounds(x, y + 72, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
-            .bounds(x, y + 48, 220, 20).build());
+            .bounds(x, y + 96, 220, 20).build());
+        updateButtons();
+    }
+
+    private void updateButtons() {
+        choice.setMessage(Component.literal("Raw button " + button));
+        captureButton.setMessage(Component.literal(capturing ? "Cancel capture" : "Capture joystick button"));
+        captureButton.active = device.buttons() > 0;
+        mode.setMessage(Component.literal(repeatable ? "Mode: repeatable toggle" : "Mode: one shot"));
+        arm.setMessage(Component.literal(repeatable ? "Arm repeatable trial" : "Arm one-shot trial"));
+        arm.active = !capturing && device.buttons() > 0;
     }
 
     private void change(int delta) {
         if (device.buttons() <= 0) return;
+        capturing = false;
+        capture.reset();
         button = Math.floorMod(button - 1 + delta, device.buttons()) + 1;
-        choice.setMessage(Component.literal("Raw button " + button));
+        updateButtons();
+    }
+
+    @Override public void tick() {
+        if (!capturing) return;
+        try {
+            if (!minecraft.isWindowActive()) { capture.reset(); return; }
+            if (InventoryButtonTrial.uniqueSlot(device) != device.slot()) {
+                capturing = false;
+                message = "Device missing, moved or ambiguous. Return to diagnostics.";
+                updateButtons(); return;
+            }
+            ByteBuffer raw = GLFW.glfwGetJoystickButtons(device.slot());
+            if (raw == null || raw.remaining() != device.buttons()) {
+                capturing = false; message = "Device button array changed.";
+                updateButtons(); return;
+            }
+            BitSet down = new BitSet();
+            for (int i = 0; i < raw.remaining(); i++) {
+                byte state = raw.get(raw.position() + i);
+                if (state == GLFW.GLFW_PRESS) down.set(i);
+                else if (state != GLFW.GLFW_RELEASE) {
+                    capture.reset(); message = "Invalid button state. Release all buttons."; return;
+                }
+            }
+            int selected = capture.sample(down);
+            if (selected > 0) {
+                button = selected; capturing = false;
+                message = "Captured raw button " + button + ". Review and arm explicitly.";
+                updateButtons();
+            } else if (down.cardinality() > 1) message = "Multiple buttons held; release all and try one.";
+        } catch (RuntimeException ex) {
+            capturing = false; message = "Capture failed: " + ex.getClass().getSimpleName();
+            updateButtons();
+        }
     }
 
     private void line(GuiGraphics graphics, String text, int y) {
@@ -50,11 +110,11 @@ final class InventoryTrialScreen extends Screen {
 
     @Override public void render(GuiGraphics graphics, int mx, int my, float partial) {
         super.render(graphics, mx, my, partial);
-        line(graphics, "One-shot local inventory trial: " + device.name(), height / 2 - 66);
-        line(graphics, "Arms a raw button. Enter a disposable private singleplayer world.", height / 2 - 52);
-        line(graphics, "Release the button in gameplay, then press it to open inventory once.", height / 2 - 40);
-        line(graphics, "No keyboard binding changes. No multiplayer or LAN dispatch.", height / 2 - 28);
-        line(graphics, message, height / 2 + 76);
+        line(graphics, "Inventory trial: " + device.name(), height / 2 - 78);
+        line(graphics, "Select or capture a raw button, then explicitly arm.", height / 2 - 64);
+        line(graphics, "Private singleplayer only; no keyboard changes.", height / 2 - 52);
+        line(graphics, "Release before each new press; toggle mode opens/closes inventory.", height / 2 - 40);
+        line(graphics, message, height / 2 + 110);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

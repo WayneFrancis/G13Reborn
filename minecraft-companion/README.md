@@ -42,3 +42,8 @@ Replace 0.4.0 with only 0.5.0. Open Joystick diagnostics... in the companion con
 ## 0.6.0 one-shot trial
 
 Replace 0.5.0 with only 0.6.0. At main menu open companion joystick diagnostics, select vJoy Device, choose Arm inventory trial... and select the raw button. Arm explicitly, enter a disposable private local world, release the button with no screen open, then press it. It should open vanilla inventory once and disarm; keyboard E remains unchanged. No arbitrary action dispatch, persistence, multiplayer/LAN, synthetic key events or held action. Cancel from diagnostics before entering world. Copy report includes status; check that no action occurs without a neutral-then-press and that E still works. Client tick sampling can miss brief pulses.
+
+
+## 0.7.0 repeatable inventory test
+
+Install only 0.7.0. Select vJoy Device in diagnostics, Configure inventory trial..., Capture joystick button, release all then press desired raw button (e.g. 32), switch Mode to repeatable toggle, arm explicitly, enter disposable private singleplayer. Release and press to open/close; verify holding does not repeat, E remains available, pause/chat/focus changes suspend dispatch and release required afterward. Leaving the world cancels. One-shot mode remains available. No generic mod action support yet.

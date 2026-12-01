@@ -3,23 +3,26 @@ package io.github.waynefrancis.g13companion;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.network.chat.Component;
+import net.minecraft.client.gui.screens.Screen;
 import org.lwjgl.glfw.GLFW;
 import java.nio.ByteBuffer;
 
-/** Explicit, one-shot, local-world-only experiment. No keyboard injection,
+/** Explicit local-world-only inventory adapter. No keyboard injection,
  * key mapping mutation, held action, configuration file or generic dispatch. */
 final class InventoryButtonTrial {
     private final NeutralPressGate gate = new NeutralPressGate();
     private JoystickObservation.Identity device;
     private int button;
     private ClientLevel world;
+    private Screen previousScreen;
+    private boolean repeatable;
+    private int opened, closed;
     private String status = "Not armed.";
 
     boolean armed() { return device != null; }
     String status() { return status; }
 
-    boolean arm(JoystickObservation.Identity identity, int oneBasedButton) {
+    boolean arm(JoystickObservation.Identity identity, int oneBasedButton, boolean repeatable) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != null || mc.getConnection() != null ||
             identity == null || identity.buttons() < oneBasedButton || oneBasedButton < 1 ||
@@ -32,21 +35,26 @@ final class InventoryButtonTrial {
         device = identity;
         button = oneBasedButton;
         world = null;
+        previousScreen = null;
+        this.repeatable = repeatable;
+        opened = closed = 0;
         gate.reset();
-        status = "Armed: button " + button + "; enter a private singleplayer world.";
+        status = "Armed: button " + button + (repeatable ? " (repeatable)" : " (one shot)") +
+            "; enter a private singleplayer world.";
         return true;
     }
 
     void cancel(String reason) {
         device = null;
         world = null;
+        previousScreen = null;
         gate.reset();
-        status = reason;
+        status = reason + " Opened: " + opened + "; closed: " + closed + ".";
     }
 
     // GUID/name are model identifiers, not serial numbers. Require exactly one
     // matching device and keep its original slot for the entire trial.
-    private static int uniqueSlot(JoystickObservation.Identity expected) {
+    static int uniqueSlot(JoystickObservation.Identity expected) {
         int match = -1;
         for (int slot = GLFW.GLFW_JOYSTICK_1; slot <= GLFW.GLFW_JOYSTICK_LAST; slot++) {
             if (!GLFW.glfwJoystickPresent(slot)) continue;
@@ -90,21 +98,31 @@ final class InventoryButtonTrial {
                 cancel("Trial cancelled: world changed.");
                 return;
             }
-            // Do not open over a menu, while unfocused, dead, riding, or in
-            // spectator mode. Require release again after any suspension.
+            // A screen transition invalidates any previous neutral sample.
+            if (mc.screen != previousScreen) {
+                previousScreen = mc.screen;
+                gate.reset();
+            }
+            boolean vanillaInventory = mc.screen != null && mc.screen.getClass() == InventoryScreen.class;
             boolean eligible = mc.player != null && mc.player.isAlive() &&
                 !mc.player.isSpectator() && !mc.player.isPassenger() &&
                 mc.player.containerMenu == mc.player.inventoryMenu &&
-                mc.screen == null && mc.isWindowActive() && !mc.isPaused();
+                (mc.screen == null || (repeatable && vanillaInventory)) &&
+                mc.isWindowActive() && !mc.isPaused();
             if (!gate.sample(eligible, state == GLFW.GLFW_PRESS)) return;
-            // Disarm before dispatch. One observed edge can open at most once.
-            cancel("Trial completed: inventory opening requested.");
-            mc.setScreen(new InventoryScreen(mc.player));
-            if (mc.screen instanceof InventoryScreen) {
-                status = "Trial completed: inventory opened.";
-            } else {
-                status = "Trial completed: inventory screen was replaced or refused.";
+            boolean closing = vanillaInventory;
+            if (closing) mc.screen.onClose();
+            else mc.setScreen(new InventoryScreen(mc.player));
+            gate.reset();
+            previousScreen = mc.screen;
+            boolean verified = closing ? mc.screen == null : mc.screen != null && mc.screen.getClass() == InventoryScreen.class;
+            if (!verified) {
+                cancel("Trial cancelled: inventory transition refused or replaced.");
+                return;
             }
+            if (closing) closed++; else opened++;
+            if (!repeatable) cancel("One-shot trial completed: inventory opened.");
+            else status = "Repeatable button " + button + " active. Opened: " + opened + "; closed: " + closed + ".";
         } catch (RuntimeException ex) {
             cancel("Trial cancelled: " + ex.getClass().getSimpleName());
         }

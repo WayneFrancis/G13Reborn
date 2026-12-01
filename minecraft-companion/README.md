@@ -37,3 +37,8 @@ Replace 0.3.0 with only 0.4.0 to allow intentional shared assignments. Review th
 ## 0.5.0 joystick discovery experiment
 
 Replace 0.4.0 with only 0.5.0. Open Joystick diagnostics... in the companion configuration screen. No server connection or local pairing needed. Select the vJoy-named device if present, hold and release configured G13 joystick buttons, observe held/seen counts, move thumbstick and copy report. If no device appears, check Windows joy.cpl and compare; do not install another driver based solely on the GLFW result. Raw buttons may include hat directions; numbers are raw positions plus one, not proven vJoy IDs. Only sampled states, not input events; no actions are invoked. No changes to editing protocol or desktop app. Return with Done to stop observations.
+
+
+## 0.6.0 one-shot trial
+
+Replace 0.5.0 with only 0.6.0. At main menu open companion joystick diagnostics, select vJoy Device, choose Arm inventory trial... and select the raw button. Arm explicitly, enter a disposable private local world, release the button with no screen open, then press it. It should open vanilla inventory once and disarm; keyboard E remains unchanged. No arbitrary action dispatch, persistence, multiplayer/LAN, synthetic key events or held action. Cancel from diagnostics before entering world. Copy report includes status; check that no action occurs without a neutral-then-press and that E still works. Client tick sampling can miss brief pulses.

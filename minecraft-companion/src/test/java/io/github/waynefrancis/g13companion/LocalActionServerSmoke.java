@@ -20,6 +20,15 @@ public final class LocalActionServerSmoke {
             "Release tracked independently of seen press");
         observation.reset();
         check(observation.seen().isEmpty() && observation.released().isEmpty(), "Reset observation history");
+        var gate = new NeutralPressGate();
+        check(!gate.sample(true, true), "Held at arm does not dispatch");
+        check(!gate.sample(true, false) && gate.sample(true, true) && !gate.sample(true, true),
+            "Neutral then rising edge fires only once while held");
+        check(!gate.sample(false, false) && !gate.sample(true, true),
+            "Suspension requires new neutral sample");
+        check(!gate.sample(true, false) && gate.sample(true, true), "Fresh released-then-pressed edge");
+        gate.reset();
+        check(!gate.sample(true, true), "Reset suppresses held input");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

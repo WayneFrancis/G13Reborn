@@ -51,7 +51,7 @@ final class PairingScreen extends Screen {
             updateButtons();
         }).bounds(x, y + 48, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Joystick diagnostics..."), b ->
-            minecraft.setScreen(new JoystickDiagnosticsScreen(this)))
+            minecraft.setScreen(new JoystickDiagnosticsScreen(this, mod.inventoryTrial())))
             .bounds(x, y + 72, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
             .bounds(x, y + 96, 220, 20).build());

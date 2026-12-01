@@ -14,6 +14,7 @@ import java.util.*;
  * on the Minecraft client thread; no callbacks, mapping changes or injection. */
 final class JoystickDiagnosticsScreen extends Screen {
     private final Screen parent;
+    private final InventoryButtonTrial trial;
     private final TreeMap<Integer, JoystickObservation> observations = new TreeMap<>();
     private final Map<Integer, String> axesText = new HashMap<>();
     private final Map<Integer, Boolean> gamepad = new HashMap<>();
@@ -21,16 +22,17 @@ final class JoystickDiagnosticsScreen extends Screen {
     private int detected;
     private int selected = -1;
     private String status = "";
-    private Button previous, next, reset, copy;
+    private Button previous, next, reset, copy, arm, cancelTrial;
 
-    JoystickDiagnosticsScreen(Screen parent) {
-        super(Component.literal("Joystick diagnostics (read only)"));
+    JoystickDiagnosticsScreen(Screen parent, InventoryButtonTrial trial) {
+        super(Component.literal("Joystick diagnostics / inventory trial"));
         this.parent = parent;
+        this.trial = trial;
     }
 
     @Override protected void init() {
         int x = width / 2 - 155;
-        int y = height - 48;
+        int y = height - 72;
         previous = addRenderableWidget(Button.builder(Component.literal("Previous"), b -> move(-1))
             .bounds(x, y, 75, 20).build());
         next = addRenderableWidget(Button.builder(Component.literal("Next"), b -> move(1))
@@ -43,6 +45,13 @@ final class JoystickDiagnosticsScreen extends Screen {
             minecraft.keyboardHandler.setClipboard(report());
             status = "Read-only report copied.";
         }).bounds(x + 234, y, 78, 20).build());
+        arm = addRenderableWidget(Button.builder(Component.literal("Arm inventory trial..."), b -> {
+            var o = observations.get(selected);
+            if (o != null) minecraft.setScreen(new InventoryTrialScreen(this, trial, o.identity()));
+        }).bounds(width / 2 - 155, height - 48, 180, 20).build());
+        cancelTrial = addRenderableWidget(Button.builder(Component.literal("Cancel trial"), b -> {
+            trial.cancel("Trial cancelled by user.");
+        }).bounds(width / 2 + 28, height - 48, 127, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
             .bounds(width / 2 - 75, height - 24, 150, 20).build());
         poll();
@@ -108,6 +117,8 @@ final class JoystickDiagnosticsScreen extends Screen {
         previous.active = next.active = observations.size() > 1;
         reset.active = !observations.isEmpty();
         copy.active = true;
+        arm.active = !trial.armed() && observations.containsKey(selected) && minecraft.level == null && minecraft.getConnection() == null;
+        cancelTrial.active = trial.armed();
     }
 
     private static String clean(String value) {
@@ -142,6 +153,7 @@ final class JoystickDiagnosticsScreen extends Screen {
             out.append("Current axes: ").append(axesText.get(slot)).append('\n');
         }
         if (!status.isEmpty()) out.append("\nStatus: ").append(status).append('\n');
+        out.append("Inventory trial: ").append(trial.status()).append('\n');
         return out.toString();
     }
 
@@ -152,7 +164,7 @@ final class JoystickDiagnosticsScreen extends Screen {
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(font, title, width / 2, 8, 0xffffff);
-        line(graphics, "GLFW present: " + detected + " | Readable: " + observations.size() + " | No dispatch", 24, 0xffffff);
+        line(graphics, "GLFW present: " + detected + " | Readable: " + observations.size() + " | Diagnostics", 24, 0xffffff);
         var o = observations.get(selected);
         if (o == null) {
             line(graphics, detected == 0 && skipped.isEmpty() ? "No joystick currently visible to Minecraft." :
@@ -172,15 +184,16 @@ final class JoystickDiagnosticsScreen extends Screen {
             BitSet held = o.held(), seen = o.seen();
             for (int i = 0; i < Math.min(id.buttons(), 32); i++) {
                 int xx = x + (i % 16) * 18, yy = y + (i / 16) * 16;
-                if (xx + 17 > width || yy + 15 > height - 72) break;
+                if (xx + 17 > width || yy + 15 > height - 110) break;
                 graphics.fill(xx, yy, xx + 16, yy + 14, held.get(i) ? 0xff287a35 :
                     seen.get(i) ? 0xff355d85 : 0xff444444);
                 graphics.drawCenteredString(font, Integer.toString(i + 1), xx + 8, yy + 3, 0xffffff);
             }
         }
-        line(graphics, "Green = held; blue = seen. Hold each button briefly.", height - 70, 0xcccccc);
-        line(graphics, status.isEmpty() ? "Copy report for full details. Raw indices may include hats." : status,
-            height - 59, 0xcccccc);
+        line(graphics, "Green = held; blue = seen. Hold each button briefly.", height - 108, 0xcccccc);
+        line(graphics, status.isEmpty() ? "Copy report for details. Raw indices may include hats." : status,
+            height - 97, 0xcccccc);
+        line(graphics, trial.status(), height - 86, 0xffdd88);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

@@ -11,6 +11,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 import net.neoforged.neoforge.common.NeoForge;
@@ -25,15 +26,21 @@ import java.util.concurrent.CompletableFuture;
 public final class CompanionMod {
     private volatile LocalActionServer server;
     private final String version;
+    private final InventoryButtonTrial inventoryTrial = new InventoryButtonTrial();
 
     public CompanionMod(ModContainer container) {
         version = container.getModInfo().getVersion().toString();
         container.registerExtensionPoint(IConfigScreenFactory.class,
             (mc, parent) -> new PairingScreen(parent, this));
         NeoForge.EVENT_BUS.addListener(this::shutdown);
+        NeoForge.EVENT_BUS.addListener(this::clientTick);
     }
 
-    private void shutdown(GameShuttingDownEvent event) { stop(); }
+    private void shutdown(GameShuttingDownEvent event) { inventoryTrial.cancel("Game shutdown."); stop(); }
+
+    private void clientTick(ClientTickEvent.Post event) { inventoryTrial.tick(Minecraft.getInstance()); }
+
+    InventoryButtonTrial inventoryTrial() { return inventoryTrial; }
 
     LocalActionServer server() { return server != null && server.running() ? server : null; }
 

@@ -90,6 +90,13 @@ public sealed class MainForm : Form
     private bool _startingForwarding;
     private bool _stoppingForwarding;
     private AssignmentReferenceWindow? _assignmentReference;
+    private readonly Button _hideToTray = new() { Text = "Hide to tray...", Width = 174, Height = 30 };
+    private NotifyIcon? _trayIcon;
+    private ContextMenuStrip? _trayMenu;
+    private ToolStripMenuItem? _trayState;
+    private ToolStripMenuItem? _trayWarning;
+    private ToolStripMenuItem? _trayStop;
+    private ToolStripMenuItem? _trayExit;
     private Control? _g13Workspace;
     private K8850Dialog? _k8850Workspace;
     private DeviceFamily _selectedFamily = DeviceFamily.LogitechG13;
@@ -410,6 +417,8 @@ public sealed class MainForm : Form
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
         sidebar.Controls.Add(_forwardingStatus);
         sidebar.Controls.Add(_forwardingButton);
+        _hideToTray.Click += (_, _) => HideWorkspaceToTray();
+        sidebar.Controls.Add(_hideToTray);
         _vJoyDiagnostics.Click += (_, _) => ShowVJoyDiagnostics();
         sidebar.Controls.Add(_vJoyDiagnostics);
         var gameControllers = new Button { Text = "Game Controllers...", Width = 174, Height = 30 };
@@ -1003,6 +1012,109 @@ public sealed class MainForm : Form
         return detected;
     }
 
+    private void HideWorkspaceToTray()
+    {
+        if (_startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
+        if (_running && MessageBox.Show(this,
+            "G13 forwarding will continue while the workspace is hidden. " +
+            "Use the G13Reborn notification-area icon to stop forwarding or reopen the workspace.\r\n\r\nHide now?",
+            "Hide to tray", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        try
+        {
+            EnsureTrayIcon();
+            RefreshTrayState();
+            _trayIcon!.Visible = true;
+            Hide();
+        }
+        catch (Exception ex)
+        {
+            if (_trayIcon != null) _trayIcon.Visible = false;
+            Show();
+            MessageBox.Show(this, ex.Message, "Could not hide to tray", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void EnsureTrayIcon()
+    {
+        if (_trayIcon != null) return;
+        _trayMenu = new ContextMenuStrip();
+        _trayState = new ToolStripMenuItem("G13 stopped") { Enabled = false };
+        _trayWarning = new ToolStripMenuItem("See workspace for warnings") { Enabled = false, Visible = false };
+        var open = new ToolStripMenuItem("Open G13Reborn");
+        open.Click += (_, _) => RestoreWorkspaceFromTray();
+        _trayStop = new ToolStripMenuItem("Stop / release G13");
+        _trayStop.Click += async (_, _) =>
+        {
+            if (!_running || _startingForwarding || _stoppingForwarding) return;
+            try { await StopForwardingAsync(); }
+            catch (Exception ex)
+            {
+                RestoreWorkspaceFromTray();
+                MessageBox.Show(this, ex.Message, "Stop forwarding", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        _trayExit = new ToolStripMenuItem("Exit G13Reborn");
+        _trayExit.Click += (_, _) =>
+        {
+            if (_startingForwarding || _stoppingForwarding) return;
+            // Restore first so any existing unsaved-change or busy-operation
+            // confirmation is visible, and cancellation leaves a usable window.
+            RestoreWorkspaceFromTray();
+            Close();
+        };
+        _trayMenu.Items.AddRange(new ToolStripItem[] { _trayState, _trayWarning,
+            new ToolStripSeparator(), open, _trayStop, new ToolStripSeparator(), _trayExit });
+        _trayMenu.Opening += (_, _) => RefreshTrayState();
+        _trayIcon = new NotifyIcon { Icon = SystemIcons.Application,
+            Text = "G13Reborn", ContextMenuStrip = _trayMenu };
+        _trayIcon.DoubleClick += (_, _) => RestoreWorkspaceFromTray();
+    }
+
+    private void RestoreWorkspaceFromTray()
+    {
+        if (IsDisposed || Disposing) return;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        if (_trayIcon != null) _trayIcon.Visible = false;
+    }
+
+    private void RefreshTrayState()
+    {
+        if (_trayIcon == null || _trayState == null || _trayStop == null ||
+            _trayExit == null || _trayWarning == null) return;
+        bool transitioning = _startingForwarding || _stoppingForwarding;
+        string text = _startingForwarding ? "G13 starting" : _stoppingForwarding ? "G13 stopping" :
+            _running ? "G13 forwarding" : "G13 stopped";
+        string tooltip = "G13Reborn — " + text;
+        if (_trayIcon.Text != tooltip) _trayIcon.Text = tooltip;
+        string profile;
+        lock (_gate)
+        {
+            profile = _running && _activeProfile != null
+                ? ": " + _activeProfile.Name + (_activeProfile.UseMappingLayers ? $" M{_activeLayer}" : "")
+                : "";
+        }
+        _trayState.Text = text + profile.Replace("&", "&&");
+        _trayWarning.Visible = _lgsWarning.Visible || _outputWarning.Visible;
+        _trayStop.Enabled = _running && !transitioning;
+        _trayExit.Enabled = !transitioning;
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (_trayIcon != null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+        _trayMenu?.Dispose();
+        _trayMenu = null;
+        base.OnFormClosed(e);
+    }
+
     private void OpenGameControllers()
     {
         try
@@ -1559,6 +1671,7 @@ public sealed class MainForm : Form
             _outputWarning.Visible = warnings.Length > 0;
         }
         else _outputWarning.Visible = false;
+        if (_trayIcon?.Visible == true) RefreshTrayState();
         int selectedLedLayer = Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
         if (_running && selectedLedLayer != 0)
             ApplyLayerLeds(selectedLedLayer);
@@ -1730,6 +1843,8 @@ public sealed class MainForm : Form
         _vJoyDiagnostics.Enabled = editable;
         _forwardingButton.Enabled = !_startingForwarding && !_stoppingForwarding &&
             (_running || _devices.SelectedItem is not null);
+        _hideToTray.Enabled = !_startingForwarding && !_stoppingForwarding;
+        RefreshTrayState();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

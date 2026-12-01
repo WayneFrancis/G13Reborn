@@ -22,3 +22,8 @@ References: [official NeoForge 1.21.1 MDK](https://github.com/NeoForgeMDKs/MDK-1
 ## 0.2.0 single-action editing experiment
 
 Build with the locally generated wrapper (`./gradlew.bat build` on Windows) or installed Gradle. The wrapper files are not yet tracked in this repository; if you generated them locally, review and commit them separately. Close Minecraft and replace the old 0.1.0 JAR with the 0.2.0 JAR, never keep both. Start pairing in the mod config screen while disconnected and click Enable keybinding edits. Keep this screen open while using the desktop editor. Preview a single supported unmodified key, confirm, refresh, and reverse using the original ID. Shared old or new keys are refused. Minecraft saves via its own Options API; verify persistence separately. Leaving the screen disables edits, not read-only pairing. See the protocol document for restrictions and ambiguous timeout handling.
+
+
+## 0.3.0 feedback
+
+Replace 0.2.0 with 0.3.0 (never keep both JARs). The desktop permission line is refreshed with Read live actions and immediately before the edit preview. If permission is disabled, follow the message; if it changes before POST, Minecraft rejects the request. A success dialog requires the acknowledged edit and a matching reread. The last edit line survives filtering and ordinary reads; uncertain outcomes require a manual refresh before retry. Older mod snapshots are readable but editing from the updated desktop requires reported enabled permission.

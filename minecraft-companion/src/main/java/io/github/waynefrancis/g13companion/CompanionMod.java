@@ -65,8 +65,7 @@ public final class CompanionMod {
             if (future.isDone()) return;
             try {
                 if (session == null || server != session || !session.running() ||
-                    !(client.screen instanceof PairingScreen screen) || !screen.editsAllowed() ||
-                    client.level != null || client.getConnection() != null) {
+                    !editPermission(client).equals("enabled")) {
                     future.complete(403); return;
                 }
                 var request = RebindRequest.parse(body);
@@ -115,6 +114,14 @@ public final class CompanionMod {
         return future;
     }
 
+    // Only called on the game thread. Reporting and enforcement use the same gate.
+    private String editPermission(Minecraft client) {
+        if (client.level != null || client.getConnection() != null) return "connected";
+        if (!(client.screen instanceof PairingScreen screen)) return "screen_closed";
+        if (!screen.editsAllowed()) return "disabled";
+        return "enabled";
+    }
+
     private static String input(KeyMapping mapping) {
         return mapping.isUnbound() ? "" : mapping.getKey().getName();
     }
@@ -130,6 +137,7 @@ public final class CompanionMod {
             .map(c -> c.getModInfo().getVersion().toString()).orElse("unknown");
         root.addProperty("loaderVersion", field(loader, 100, false));
         root.addProperty("companionVersion", field(version, 100, false));
+        root.addProperty("editPermission", editPermission(client));
         JsonArray actions = new JsonArray();
         Set<String> ids = new HashSet<>();
         for (KeyMapping mapping : mappings) {

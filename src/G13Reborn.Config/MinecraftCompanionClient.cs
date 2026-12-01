@@ -9,7 +9,15 @@ namespace G13Reborn.Config;
 internal sealed record CompanionAction(string Id, string Description, string Category,
     string Input, string Modifier, string Context, bool Bound);
 internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderVersion,
-    string CompanionVersion, IReadOnlyList<CompanionAction> Actions);
+    string CompanionVersion, IReadOnlyList<CompanionAction> Actions,
+    CompanionEditPermission EditPermission = CompanionEditPermission.Unknown);
+
+internal enum CompanionEditPermission { Unknown, Enabled, Disabled, ScreenClosed, Connected }
+
+internal sealed class CompanionEditRejectedException(HttpStatusCode statusCode, string message) : Exception(message)
+{
+    internal HttpStatusCode StatusCode { get; } = statusCode;
+}
 
 /// <summary>Local companion client. Read and explicitly confirmed single-action edits.
 /// No background discovery, redirects, proxies or persisted credentials.
@@ -22,6 +30,15 @@ internal static class MinecraftCompanionClient
     internal static async Task<CompanionSnapshot> ReadActionsAsync(int port, string token,
         CancellationToken cancellationToken = default) =>
         ParseSnapshot(await RequestAsync(port, token, null, cancellationToken).ConfigureAwait(false));
+
+    internal static string PermissionMessage(CompanionEditPermission permission) => permission switch
+    {
+        CompanionEditPermission.Enabled => "Enabled — Minecraft companion screen is open and editing is permitted.",
+        CompanionEditPermission.Disabled => "Disabled — click Enable keybinding edits in Minecraft.",
+        CompanionEditPermission.ScreenClosed => "Disabled — reopen the Minecraft companion config screen and enable edits.",
+        CompanionEditPermission.Connected => "Disabled — disconnect from the world/server first.",
+        _ => "Unknown — older companion or no permission information. Update to 0.3.0 for permission checks."
+    };
 
     internal static bool SupportedInput(string input) => input.Length == 0 ||
         Regex.IsMatch(input, @"\Akey\.keyboard\.([a-z0-9]|f([1-9]|1[0-9]|2[0-4])|space|tab|enter|escape|backspace|insert|delete|home|end|page\.up|page\.down|up|down|left|right)\z");
@@ -75,15 +92,25 @@ internal static class MinecraftCompanionClient
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new InvalidDataException(response.StatusCode switch
+            {
+                var code = response.StatusCode;
+                string message = code switch
                 {
                     HttpStatusCode.Unauthorized => "Pairing rejected. Verify the current companion token.",
-                    HttpStatusCode.Forbidden when edit != null => "Edit disabled. Stay disconnected with the companion config screen open and edits enabled.",
+                    HttpStatusCode.Forbidden when edit != null => "Minecraft did not permit the edit. Stay disconnected, open its companion config screen and click Enable keybinding edits.",
                     HttpStatusCode.Forbidden => "Pairing rejected. Verify the current companion token.",
                     HttpStatusCode.Conflict when edit != null => "Edit rejected: stale assignment, unsupported modifier, duplicate ID or shared input. Read live actions again.",
                     HttpStatusCode.NotFound when edit != null => "This companion version does not support edits.",
-                    _ => $"Companion returned HTTP {(int)response.StatusCode}; expected 200. Redirects are not followed."
-                });
+                    HttpStatusCode.BadRequest when edit != null => "Minecraft rejected the requested input or edit payload.",
+                    _ => $"Companion returned HTTP {(int)code}; expected 200. Redirects are not followed."
+                };
+                if (edit != null && code is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or
+                    HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Conflict)
+                    throw new CompanionEditRejectedException(code, message);
+                // Timeout, server errors and malformed acknowledgments cannot establish
+                // whether a mutation already happened. Do not classify them as rejection.
+                throw new InvalidDataException(message);
+            }
             if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ||
                 response.Content.Headers.ContentEncoding.Count != 0)
                 throw new InvalidDataException("Expected uncompressed application/json from companion.");
@@ -141,7 +168,17 @@ internal static class MinecraftCompanionClient
                 Field(action, "modifier", 128, allowEmpty: true),
                 Field(action, "context", 512, allowEmpty: true), isBound));
         }
-        return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly());
+        var permission = CompanionEditPermission.Unknown;
+        if (root.TryGetProperty("editPermission", out _))
+            permission = Field(root, "editPermission", 32) switch
+            {
+                "enabled" => CompanionEditPermission.Enabled,
+                "disabled" => CompanionEditPermission.Disabled,
+                "screen_closed" => CompanionEditPermission.ScreenClosed,
+                "connected" => CompanionEditPermission.Connected,
+                _ => CompanionEditPermission.Unknown
+            };
+        return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission);
     }
 
     private static void UniqueObject(JsonElement value)

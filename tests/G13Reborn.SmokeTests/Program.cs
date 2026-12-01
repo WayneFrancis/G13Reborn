@@ -2293,3 +2293,59 @@ try { await MinecraftCompanionClient.RebindAsync(37613, new string('a', 64),
     companionFixture.Actions[0] with { Modifier = "CONTROL" }, "key.keyboard.f13"); }
 catch (ArgumentException) { invalidRebindRejected = true; }
 Check(invalidRebindRejected, "Modified key rebind rejected before connection");
+
+
+Check(companionFixture.EditPermission == CompanionEditPermission.Unknown, "Older snapshot has unknown edit permission");
+foreach (var (wire, expected) in new[]
+{
+    ("enabled", CompanionEditPermission.Enabled), ("disabled", CompanionEditPermission.Disabled),
+    ("screen_closed", CompanionEditPermission.ScreenClosed), ("connected", CompanionEditPermission.Connected),
+    ("future_value", CompanionEditPermission.Unknown)
+})
+{
+    var permissionJson = companionFixtureJson.Replace("\"protocol\":1", $"\"protocol\":1,\"editPermission\":\"{wire}\"");
+    var snapshotWithPermission = MinecraftCompanionClient.ParseSnapshot(System.Text.Encoding.UTF8.GetBytes(permissionJson));
+    Check(snapshotWithPermission.EditPermission == expected, "Companion permission decoding: " + wire);
+}
+static async Task<(Exception? Error, string Request)> CompanionEditHttpFixture(string status, string body,
+    CompanionAction action)
+{
+    using var fixtureTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+    listener.Start();
+    try
+    {
+        var task = MinecraftCompanionClient.RebindAsync(((System.Net.IPEndPoint)listener.LocalEndpoint).Port,
+            new string('a', 64), action, "key.keyboard.f13", fixtureTimeout.Token);
+        using var accepted = await listener.AcceptTcpClientAsync(fixtureTimeout.Token);
+        using var stream = accepted.GetStream();
+        using var reader = new StreamReader(stream, System.Text.Encoding.ASCII, false, 1024, leaveOpen: true);
+        var lines = new List<string>();
+        while (await reader.ReadLineAsync(fixtureTimeout.Token) is { Length: > 0 } line) lines.Add(line);
+        int length = int.Parse(lines.Single(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)).Split(':')[1]);
+        var chars = new char[length];
+        await reader.ReadExactlyAsync(chars.AsMemory(), fixtureTimeout.Token);
+        var payload = System.Text.Encoding.UTF8.GetBytes(body);
+        await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n"), fixtureTimeout.Token);
+        await stream.WriteAsync(payload, fixtureTimeout.Token);
+        await stream.FlushAsync(fixtureTimeout.Token);
+        string request = string.Join("\n", lines) + "\n\n" + new string(chars);
+        try { await task; return (null, request); }
+        catch (Exception ex) { return (ex, request); }
+    }
+    finally { listener.Stop(); }
+}
+var editOk = await CompanionEditHttpFixture("200 OK", """{"status":"applied"}""", companionFixture.Actions[0]);
+Check(editOk.Error == null && editOk.Request.StartsWith("POST /v1/rebind HTTP/1.1") &&
+    editOk.Request.EndsWith("key.inventory\nkey.keyboard.e\nkey.keyboard.f13"), "Acknowledged edit and exact expected-value request");
+var editForbidden = await CompanionEditHttpFixture("403 Forbidden", "", companionFixture.Actions[0]);
+Check(editForbidden.Error is CompanionEditRejectedException deniedEdit &&
+    deniedEdit.StatusCode == System.Net.HttpStatusCode.Forbidden && deniedEdit.Message.Contains("Enable keybinding edits"),
+    "Disabled edit gets definitive rejection and actionable guidance");
+var editStale = await CompanionEditHttpFixture("409 Conflict", "", companionFixture.Actions[0]);
+Check(editStale.Error is CompanionEditRejectedException, "Stale/shared edit explicitly rejected");
+var editUnavailable = await CompanionEditHttpFixture("503 Service Unavailable", "", companionFixture.Actions[0]);
+Check(editUnavailable.Error is InvalidDataException, "Server failure is not treated as definitive rejection");
+var editMalformed = await CompanionEditHttpFixture("200 OK", "{}", companionFixture.Actions[0]);
+Check(editMalformed.Error is InvalidDataException, "Malformed acknowledgment is not success");

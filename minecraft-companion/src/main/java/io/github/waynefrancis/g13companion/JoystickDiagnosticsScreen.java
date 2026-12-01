@@ -1,0 +1,180 @@
+package io.github.waynefrancis.g13companion;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.util.*;
+
+/** Poll only while this explicitly opened screen is active. GLFW calls stay
+ * on the Minecraft client thread; no callbacks, mapping changes or injection. */
+final class JoystickDiagnosticsScreen extends Screen {
+    private final Screen parent;
+    private final TreeMap<Integer, JoystickObservation> observations = new TreeMap<>();
+    private final Map<Integer, String> axesText = new HashMap<>();
+    private final Map<Integer, Boolean> gamepad = new HashMap<>();
+    private int selected = -1;
+    private String status = "";
+    private Button previous, next, reset, copy;
+
+    JoystickDiagnosticsScreen(Screen parent) {
+        super(Component.literal("Joystick diagnostics (read only)"));
+        this.parent = parent;
+    }
+
+    @Override protected void init() {
+        int x = width / 2 - 155;
+        int y = height - 48;
+        previous = addRenderableWidget(Button.builder(Component.literal("Previous"), b -> move(-1))
+            .bounds(x, y, 75, 20).build());
+        next = addRenderableWidget(Button.builder(Component.literal("Next"), b -> move(1))
+            .bounds(x + 78, y, 75, 20).build());
+        reset = addRenderableWidget(Button.builder(Component.literal("Reset seen"), b -> {
+            observations.values().forEach(JoystickObservation::reset);
+            status = "Observation history cleared.";
+        }).bounds(x + 156, y, 75, 20).build());
+        copy = addRenderableWidget(Button.builder(Component.literal("Copy report"), b -> {
+            minecraft.keyboardHandler.setClipboard(report());
+            status = "Read-only report copied.";
+        }).bounds(x + 234, y, 78, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+            .bounds(width / 2 - 75, height - 24, 150, 20).build());
+        poll();
+    }
+
+    @Override public void tick() { poll(); }
+
+    private void poll() {
+        Set<Integer> present = new HashSet<>();
+        try {
+            for (int slot = GLFW.GLFW_JOYSTICK_1; slot <= GLFW.GLFW_JOYSTICK_LAST; slot++) {
+                if (!GLFW.glfwJoystickPresent(slot)) continue;
+                String name = Objects.toString(GLFW.glfwGetJoystickName(slot), "(unknown)");
+                String guid = Objects.toString(GLFW.glfwGetJoystickGUID(slot), "(unknown)");
+                // Copy each native array immediately. The API owns its memory.
+                ByteBuffer buttons = GLFW.glfwGetJoystickButtons(slot);
+                if (buttons == null || buttons.remaining() > 512) continue;
+                int count = buttons.remaining();
+                BitSet held = new BitSet(count);
+                for (int i = 0; i < count; i++)
+                    if (buttons.get(buttons.position() + i) == GLFW.GLFW_PRESS) held.set(i);
+                FloatBuffer axes = GLFW.glfwGetJoystickAxes(slot);
+                int axisCount = axes == null ? 0 : axes.remaining();
+                if (axisCount > 64) continue;
+                StringJoiner axisValues = new StringJoiner(", ");
+                for (int i = 0; i < axisCount; i++)
+                    axisValues.add(String.format(Locale.ROOT, "%.2f", axes.get(axes.position() + i)));
+                ByteBuffer hats = GLFW.glfwGetJoystickHats(slot);
+                int hatCount = hats == null ? 0 : hats.remaining();
+                if (hatCount > 64 || !GLFW.glfwJoystickPresent(slot)) continue;
+                var id = new JoystickObservation.Identity(slot, clean(name), clean(guid), count, axisCount, hatCount);
+                var observed = observations.get(slot);
+                if (observed == null || !observed.identity().equals(id)) {
+                    observed = new JoystickObservation(id);
+                    observations.put(slot, observed);
+                }
+                observed.sample(held);
+                axesText.put(slot, axisValues.toString());
+                gamepad.put(slot, GLFW.glfwJoystickIsGamepad(slot));
+                present.add(slot);
+            }
+            observations.keySet().retainAll(present);
+            axesText.keySet().retainAll(present);
+            gamepad.keySet().retainAll(present);
+        } catch (RuntimeException e) {
+            observations.clear();
+            axesText.clear();
+            gamepad.clear();
+            status = "Joystick query failed: " + e.getClass().getSimpleName();
+        }
+        if (!observations.containsKey(selected))
+            selected = observations.isEmpty() ? -1 : observations.firstKey();
+        previous.active = next.active = observations.size() > 1;
+        reset.active = !observations.isEmpty();
+        copy.active = true;
+    }
+
+    private static String clean(String value) {
+        String cleaned = value.replaceAll("\\p{Cntrl}", " ");
+        return cleaned.substring(0, Math.min(256, cleaned.length()));
+    }
+
+    private void move(int offset) {
+        if (observations.isEmpty()) return;
+        var slots = new ArrayList<>(observations.keySet());
+        selected = slots.get(Math.floorMod(slots.indexOf(selected) + offset, slots.size()));
+    }
+
+    private String report() {
+        var out = new StringBuilder("G13Reborn Minecraft joystick diagnostics (read only)\n");
+        out.append("GLFW version: ").append(GLFW.glfwGetVersionString()).append('\n');
+        out.append("GLFW-visible devices: ").append(observations.size()).append('\n');
+        out.append("Button numbers below are 1-based raw GLFW array positions, not confirmed vJoy IDs.\n");
+        out.append("GLFW may include hat directions as buttons. History is sampled, not an event log.\n");
+        for (var entry : observations.entrySet()) {
+            int slot = entry.getKey();
+            var o = entry.getValue();
+            var id = o.identity();
+            out.append("\nGLFW slot: ").append(slot).append(" | ").append(id.name()).append('\n');
+            out.append("GUID: ").append(id.guid()).append('\n');
+            out.append("Raw buttons: ").append(id.buttons()).append(" | Axes: ").append(id.axes())
+                .append(" | Hats: ").append(id.hats()).append(" | Mapped gamepad: ").append(gamepad.get(slot)).append('\n');
+            out.append("Held: ").append(JoystickObservation.numbers(o.held())).append('\n');
+            out.append("Observed pressed: ").append(JoystickObservation.numbers(o.seen())).append('\n');
+            out.append("Observed released: ").append(JoystickObservation.numbers(o.released())).append('\n');
+            out.append("Current axes: ").append(axesText.get(slot)).append('\n');
+        }
+        if (!status.isEmpty()) out.append("\nStatus: ").append(status).append('\n');
+        return out.toString();
+    }
+
+    private void line(GuiGraphics graphics, String text, int y, int color) {
+        graphics.drawString(font, font.plainSubstrByWidth(text, Math.max(1, width - 20)), 10, y, color);
+    }
+
+    @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        super.render(graphics, mouseX, mouseY, partialTick);
+        graphics.drawCenteredString(font, title, width / 2, 8, 0xffffff);
+        line(graphics, "GLFW-visible devices: " + observations.size() + " | No inputs dispatched", 24, 0xffffff);
+        var o = observations.get(selected);
+        if (o == null) {
+            line(graphics, "No joystick currently visible to Minecraft.", 39, 0xffcc66);
+        } else {
+            var id = o.identity();
+            line(graphics, "Slot " + selected + ": " + id.name(), 39, 0xffffff);
+            line(graphics, "Raw buttons: " + id.buttons() + " | Axes: " + id.axes() +
+                " | Hats: " + id.hats() + " | Gamepad: " + gamepad.get(selected), 52, 0xffffff);
+            line(graphics, "Held: " + JoystickObservation.numbers(o.held()), 65, 0x88ff88);
+            line(graphics, "Observed pressed: " + o.seen().cardinality() + "/" + id.buttons() +
+                " | released: " + o.released().cardinality(), 78, 0xffffff);
+            line(graphics, "Axes: " + axesText.get(selected), 91, 0xffffff);
+            // A compact first-32 indicator fits the common vJoy test case.
+            // Full arrays and observations are available in Copy report.
+            int x = 10, y = 106;
+            BitSet held = o.held(), seen = o.seen();
+            for (int i = 0; i < Math.min(id.buttons(), 32); i++) {
+                int xx = x + (i % 16) * 18, yy = y + (i / 16) * 16;
+                if (xx + 17 > width || yy + 15 > height - 72) break;
+                graphics.fill(xx, yy, xx + 16, yy + 14, held.get(i) ? 0xff287a35 :
+                    seen.get(i) ? 0xff355d85 : 0xff444444);
+                graphics.drawCenteredString(font, Integer.toString(i + 1), xx + 8, yy + 3, 0xffffff);
+            }
+        }
+        line(graphics, "Green = held; blue = seen. Hold each button briefly.", height - 70, 0xcccccc);
+        line(graphics, status.isEmpty() ? "Copy report for full details. Raw indices may include hats." : status,
+            height - 59, 0xcccccc);
+    }
+
+    @Override public void onClose() { minecraft.setScreen(parent); }
+
+    @Override public void removed() {
+        observations.clear();
+        axesText.clear();
+        gamepad.clear();
+        super.removed();
+    }
+}

@@ -32,3 +32,8 @@ Replace 0.2.0 with 0.3.0 (never keep both JARs). The desktop permission line is 
 ## 0.4.0 shared-key review
 
 Replace 0.3.0 with only 0.4.0 to allow intentional shared assignments. Review the full list of other mappings and explicitly Apply anyway; nothing is automatically unbound. A stale conflict preview is refused on the game thread. All existing permission and key restrictions remain. Grid filters and keyboard capture are desktop features also usable with 0.3.0. Capture is a Windows key-ID interpretation, not a Minecraft scancode or joystick capture.
+
+
+## 0.5.0 joystick discovery experiment
+
+Replace 0.4.0 with only 0.5.0. Open Joystick diagnostics... in the companion configuration screen. No server connection or local pairing needed. Select the vJoy-named device if present, hold and release configured G13 joystick buttons, observe held/seen counts, move thumbstick and copy report. If no device appears, check Windows joy.cpl and compare; do not install another driver based solely on the GLFW result. Raw buttons may include hat directions; numbers are raw positions plus one, not proven vJoy IDs. Only sampled states, not input events; no actions are invoked. No changes to editing protocol or desktop app. Return with Done to stop observations.

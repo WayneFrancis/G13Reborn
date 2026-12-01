@@ -8,6 +8,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class LocalActionServerSmoke {
     public static void main(String[] args) throws Exception {
+        var observation = new JoystickObservation(new JoystickObservation.Identity(0, "fixture", "guid", 32, 2, 0));
+        var buttons = new java.util.BitSet();
+        buttons.set(0); buttons.set(31);
+        observation.sample(buttons);
+        check(observation.seen().cardinality() == 2 && JoystickObservation.numbers(observation.held()).equals("1, 32"),
+            "Raw joystick observation includes first and 32nd positions");
+        buttons.clear(0);
+        observation.sample(buttons);
+        check(observation.released().get(0) && !observation.held().get(0) && observation.seen().get(0),
+            "Release tracked independently of seen press");
+        observation.reset();
+        check(observation.seen().isEmpty() && observation.released().isEmpty(), "Reset observation history");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

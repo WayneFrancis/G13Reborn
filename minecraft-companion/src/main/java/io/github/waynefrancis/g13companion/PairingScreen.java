@@ -24,7 +24,7 @@ final class PairingScreen extends Screen {
 
     @Override protected void init() {
         int x = width / 2 - 110;
-        int y = height / 2 - 20;
+        int y = height / 2 - 36;
         startStop = addRenderableWidget(Button.builder(Component.literal("Start local pairing"), b -> {
             if (mod.server() != null) {
                 allowEdits = false;
@@ -50,8 +50,11 @@ final class PairingScreen extends Screen {
             status = allowEdits ? "Edits enabled while this screen stays open." : "Read-only mode.";
             updateButtons();
         }).bounds(x, y + 48, 220, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+        addRenderableWidget(Button.builder(Component.literal("Joystick diagnostics..."), b ->
+            minecraft.setScreen(new JoystickDiagnosticsScreen(this)))
             .bounds(x, y + 72, 220, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+            .bounds(x, y + 96, 220, 20).build());
         updateButtons();
     }
 
@@ -80,10 +83,10 @@ final class PairingScreen extends Screen {
         int center = width / 2;
         graphics.drawCenteredString(font, title, center, 12, 0xffffff);
         graphics.drawCenteredString(font, editsAllowed() ? "Keybinding edits enabled — disconnected only." :
-            "Read-only by default. Local computer only.", center, height / 2 - 58, 0xffffff);
+            "Read-only by default. Local computer only.", center, height / 2 - 74, 0xffffff);
         graphics.drawCenteredString(font, server == null ? "Listener disabled" :
-            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 42, 0xffffff);
-        graphics.drawCenteredString(font, status, center, height / 2 + 102, 0xffffff);
+            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 58, 0xffffff);
+        graphics.drawCenteredString(font, status, center, height / 2 + 94, 0xffffff);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

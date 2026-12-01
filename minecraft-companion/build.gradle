@@ -14,3 +14,14 @@ neoForge {
     }
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+
+// This project has a standalone Java smoke runner, not JUnit test classes.
+// Keep it part of the normal check/build lifecycle as well as independent CI.
+tasks.named('test') { enabled = false }
+tasks.register('protocolSmoke', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.waynefrancis.g13companion.LocalActionServerSmoke'
+}
+tasks.named('check') { dependsOn tasks.named('protocolSmoke') }

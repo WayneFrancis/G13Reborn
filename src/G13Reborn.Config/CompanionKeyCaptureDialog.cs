@@ -72,9 +72,12 @@ internal sealed class CompanionKeyCaptureDialog : Form, IMessageFilter
             _hint.Text = "Modifier chords are not supported by this editor. Release modifiers and try again.";
             return true;
         }
-        // Extended Return is keypad Enter, not ordinary Enter.
-        string? id = vk == 0x0d && (m.LParam.ToInt64() & (1L << 24)) != 0
-            ? null : MinecraftCompanionView.FromVirtualKey(vk);
+        // Extended Return is keypad Enter. Nonextended navigation VKs can
+        // come from the numeric keypad with Num Lock off; do not guess.
+        bool extended = (m.LParam.ToInt64() & (1L << 24)) != 0;
+        bool keypadAlias = (vk == 0x0d && extended) ||
+            (!extended && (vk is >= 0x21 and <= 0x28 or 0x2d or 0x2e));
+        string? id = keypadAlias ? null : MinecraftCompanionView.FromVirtualKey(vk);
         if (id == null)
         {
             _hint.Text = "Unsupported key in this editor. Try an ordinary key or F1–F24.";

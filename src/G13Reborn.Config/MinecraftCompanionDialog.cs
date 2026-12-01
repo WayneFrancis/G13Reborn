@@ -199,24 +199,27 @@ internal sealed class MinecraftCompanionDialog : Form
                 ShowOutcome("Not applied. Choose a different supported key ID (e.g. key.keyboard.f13, key.keyboard.a, or empty).", MessageBoxIcon.Warning);
                 return;
             }
-            var shared = fresh.Actions.Where(a => a.Id != action.Id && a.Bound &&
-                (a.Input == old || a.Input == replacement)).ToArray();
-            if (shared.Length > 0)
+            var shared = MinecraftCompanionClient.SharedInputs(fresh.Actions, action.Id, old, replacement);
+            string? conflictDigest = fresh.SharedConflictConfirmation ? MinecraftCompanionClient.ConflictDigest(shared) : null;
+            if (shared.Count > 0)
             {
-                string names = string.Join("\r\n", shared.Take(8).Select(a =>
-                    $"{a.Input}: {a.Description} ({a.Id})"));
-                ShowOutcome("Not applied. The original or requested key is shared with:\r\n" + names +
-                    (shared.Length > 8 ? $"\r\n...and {shared.Length - 8} more." : "") +
-                    "\r\nThis experimental mode still requires both keys to be unique.", MessageBoxIcon.Warning);
-                return;
+                if (!fresh.SharedConflictConfirmation)
+                {
+                    string names = string.Join("\r\n", shared.Take(8).Select(a => $"{a.Input}: {a.Description} ({a.Id})"));
+                    ShowOutcome("Not applied. This older companion requires unique keys. Upgrade to 0.4.0 to confirm shared inputs.\r\n" + names +
+                        (shared.Count > 8 ? $"\r\n...and {shared.Count - 8} more." : ""), MessageBoxIcon.Warning);
+                    return;
+                }
+                if (!ConfirmShared(action, old, replacement, shared)) return;
             }
-            if (MessageBox.Show(this, $"Action: {action.Description}\r\nOld: {DisplayInput(old)}\r\nNew: {DisplayInput(replacement)}\r\n\r\nApply and request Minecraft to save?",
+            else if (MessageBox.Show(this, $"Action: {action.Description}\r\nOld: {DisplayInput(old)}\r\nNew: {DisplayInput(replacement)}\r\n\r\nApply and request Minecraft to save?",
                 "Confirm Minecraft keybinding change", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             InvalidateSnapshot();
             _status.Text = "Applying confirmed change...";
             sent = true;
-            await MinecraftCompanionClient.RebindAsync((int)_port.Value, _token.Text, action, replacement, cts.Token);
+            await MinecraftCompanionClient.RebindAsync((int)_port.Value, _token.Text, action, replacement, cts.Token,
+                conflictDigest);
             acknowledged = true;
             fresh = await MinecraftCompanionClient.ReadActionsAsync((int)_port.Value, _token.Text, cts.Token);
             if (IsDisposed || cts.IsCancellationRequested) return;
@@ -261,6 +264,34 @@ internal sealed class MinecraftCompanionDialog : Form
                 UpdateEditState();
             }
         }
+    }
+
+    private bool ConfirmShared(CompanionAction action, string oldInput, string replacement,
+        IReadOnlyList<CompanionAction> shared)
+    {
+        using var dialog = new Form { Text = "Review shared Minecraft keybindings", Size = new Size(780, 460),
+            MinimumSize = new Size(600, 340), StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = true };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(10) };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(700, 0), Text =
+            $"Action: {action.Description}\r\n{DisplayInput(oldInput)} → {DisplayInput(replacement)}\r\n" +
+            "Other bindings will NOT be changed. Shared keys may trigger multiple actions, depending on context and modifiers." }, 0, 0);
+        var details = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Both, WordWrap = false, Text = string.Join("\r\n",
+                shared.Select(a => $"{(a.Input == replacement ? "NEW KEY" : "OLD KEY")} | {a.Input} | {a.Description} | {a.Id} | {a.Modifier} | {a.Context}")) };
+        root.Controls.Add(details, 0, 1);
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var apply = new Button { Text = "Apply anyway (keep other bindings)", AutoSize = true, DialogResult = DialogResult.OK };
+        buttons.Controls.AddRange(new Control[] { cancel, apply });
+        root.Controls.Add(buttons, 0, 2);
+        dialog.Controls.Add(root);
+        dialog.CancelButton = cancel;
+        dialog.AcceptButton = cancel;
+        return dialog.ShowDialog(this) == DialogResult.OK;
     }
 
     private async Task ReadAsync()

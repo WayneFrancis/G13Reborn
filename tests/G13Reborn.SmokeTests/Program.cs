@@ -2371,3 +2371,18 @@ Check(MinecraftCompanionView.NormalizeInput(".B") == "key.keyboard.b" &&
     MinecraftCompanionView.NormalizeInput("(unbound)") == "" &&
     MinecraftCompanionView.SupportedChoices.Skip(1).All(MinecraftCompanionClient.SupportedInput),
     "Companion typed aliases and complete supported choice list");
+
+
+var sharedCompanionAction = new CompanionAction("key.other", "Other", "Gameplay", "key.keyboard.f13", "", "in_game", true);
+var reviewedConflicts = MinecraftCompanionClient.SharedInputs(companionFixture.Actions.Append(sharedCompanionAction),
+    "key.inventory", "key.keyboard.e", "key.keyboard.f13");
+Check(reviewedConflicts.Count == 1 && reviewedConflicts[0].Id == "key.other", "Only other old/new shared mappings are reviewed");
+string reviewedDigest = MinecraftCompanionClient.ConflictDigest(reviewedConflicts);
+Check(reviewedDigest.Length == 64 && MinecraftCompanionClient.ConflictDigest(Array.Empty<CompanionAction>()) ==
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" &&
+    reviewedDigest != MinecraftCompanionClient.ConflictDigest(new[] { sharedCompanionAction with { Modifier = "SHIFT" } }),
+    "Conflict digest changes when reviewed modifier changes");
+Check(!companionFixture.SharedConflictConfirmation &&
+    MinecraftCompanionClient.ParseSnapshot(System.Text.Encoding.UTF8.GetBytes(companionFixtureJson.Replace(
+        "\"protocol\":1", "\"protocol\":1,\"sharedConflictConfirmation\":true"))).SharedConflictConfirmation,
+    "Shared edit capability is explicit and absent for old companion");

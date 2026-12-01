@@ -26,6 +26,19 @@ public final class LocalActionServerSmoke {
             server.close();
             check(!server.running(), "Explicit stop closes listener");
         }
+        String sharedRow = "key.other\tkey.keyboard.f13\t\tin_game";
+        String digest = RebindRequest.digest(java.util.List.of(sharedRow));
+        String basic = "key.inventory\nkey.keyboard.e\nkey.keyboard.f13";
+        var legacy = RebindRequest.parse(basic.getBytes(StandardCharsets.UTF_8));
+        var confirmed = RebindRequest.parse((basic + "\n" + digest).getBytes(StandardCharsets.UTF_8));
+        check(legacy.permits(java.util.List.of()) && !legacy.permits(java.util.List.of(sharedRow)),
+            "Legacy clients cannot bypass shared-key restriction");
+        check(confirmed.permits(java.util.List.of(sharedRow)) && !confirmed.permits(java.util.List.of()) &&
+            !confirmed.permits(java.util.List.of(sharedRow, "another")),
+            "Reviewed conflict set matches exactly; changed set rejected");
+        check(RebindRequest.digest(java.util.List.of()).equals(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            "Known SHA-256 canonical empty digest");
         var rebindCalls = new AtomicInteger();
         try (var editable = new LocalActionServer(() -> CompletableFuture.completedFuture(new byte[0]), (session, bytes) -> {
             rebindCalls.incrementAndGet();
@@ -37,7 +50,9 @@ public final class LocalActionServerSmoke {
             check(post(editable, editable.token(), valid).startsWith("HTTP/1.1 200"), "Authenticated rebind route");
             check(post(editable, editable.token(), "key.inventory\nkey.keyboard.e\nkey.mouse.left").startsWith("HTTP/1.1 400"), "Unsupported input rejected");
             check(post(editable, editable.token(), valid + "\nextra").startsWith("HTTP/1.1 400"), "Extra fields rejected");
-            check(rebindCalls.get() == 3, "Unauthorized edit never reaches handler");
+            check(post(editable, editable.token(), valid + "\n" + digest).startsWith("HTTP/1.1 200"),
+                "Four-field confirmed request accepted");
+            check(rebindCalls.get() == 4, "Unauthorized edit never reaches handler");
         }
         try (var restarted = new LocalActionServer(() -> new CompletableFuture<>())) {
             check(!oldToken.equals(restarted.token()), "Token rotates");

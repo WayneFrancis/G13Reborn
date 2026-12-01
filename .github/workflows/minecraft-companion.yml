@@ -40,5 +40,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: g13reborn-minecraft-companion-1.21.1
-          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.3.0.jar
+          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.4.0.jar
           if-no-files-found: error

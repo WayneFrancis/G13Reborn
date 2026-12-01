@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 namespace G13Reborn.Config;
 
@@ -10,7 +11,8 @@ internal sealed record CompanionAction(string Id, string Description, string Cat
     string Input, string Modifier, string Context, bool Bound);
 internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderVersion,
     string CompanionVersion, IReadOnlyList<CompanionAction> Actions,
-    CompanionEditPermission EditPermission = CompanionEditPermission.Unknown);
+    CompanionEditPermission EditPermission = CompanionEditPermission.Unknown,
+    bool SharedConflictConfirmation = false);
 
 internal enum CompanionEditPermission { Unknown, Enabled, Disabled, ScreenClosed, Connected }
 
@@ -43,15 +45,30 @@ internal static class MinecraftCompanionClient
     internal static bool SupportedInput(string input) => input.Length == 0 ||
         Regex.IsMatch(input, @"\Akey\.keyboard\.([a-z0-9]|f([1-9]|1[0-9]|2[0-4])|space|tab|enter|escape|backspace|insert|delete|home|end|page\.up|page\.down|up|down|left|right)\z");
 
+    internal static IReadOnlyList<CompanionAction> SharedInputs(IEnumerable<CompanionAction> actions,
+        string actionId, string oldInput, string newInput) =>
+        actions.Where(a => a.Id != actionId && a.Bound && (a.Input == oldInput || a.Input == newInput))
+            .OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
+
+    internal static string ConflictDigest(IEnumerable<CompanionAction> shared)
+    {
+        string canonical = string.Join("\n", shared.Select(a => a.Id + "\t" + a.Input + "\t" + a.Modifier + "\t" + a.Context)
+            .OrderBy(x => x, StringComparer.Ordinal));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+    }
+
     internal static async Task RebindAsync(int port, string token, CompanionAction action, string replacement,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? confirmedConflictDigest = null)
     {
         string expected = action.Bound ? action.Input : "";
         if (action.Id.Length > 512 || string.IsNullOrWhiteSpace(action.Id) || action.Id.Any(char.IsControl) ||
             action.Modifier.Length != 0 || !SupportedInput(expected) || !SupportedInput(replacement) ||
             expected == replacement)
             throw new ArgumentException("Only supported unmodified single-key assignments can be changed.");
-        byte[] body = Encoding.UTF8.GetBytes(action.Id + "\n" + expected + "\n" + replacement);
+        if (confirmedConflictDigest != null && !Regex.IsMatch(confirmedConflictDigest, @"\A[0-9a-f]{64}\z"))
+            throw new ArgumentException("Invalid confirmed conflict digest.");
+        byte[] body = Encoding.UTF8.GetBytes(action.Id + "\n" + expected + "\n" + replacement +
+            (confirmedConflictDigest == null ? "" : "\n" + confirmedConflictDigest));
         var reply = await RequestAsync(port, token, body, cancellationToken).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(reply);
         UniqueObject(doc.RootElement);
@@ -99,7 +116,7 @@ internal static class MinecraftCompanionClient
                     HttpStatusCode.Unauthorized => "Pairing rejected. Verify the current companion token.",
                     HttpStatusCode.Forbidden when edit != null => "Minecraft did not permit the edit. Stay disconnected, open its companion config screen and click Enable keybinding edits.",
                     HttpStatusCode.Forbidden => "Pairing rejected. Verify the current companion token.",
-                    HttpStatusCode.Conflict when edit != null => "Edit rejected: stale assignment, unsupported modifier, duplicate ID or shared input. Read live actions again.",
+                    HttpStatusCode.Conflict when edit != null => "Edit rejected: assignment or reviewed conflicts changed, unsupported modifier, duplicate ID or unconfirmed shared input. Read live actions again.",
                     HttpStatusCode.NotFound when edit != null => "This companion version does not support edits.",
                     HttpStatusCode.BadRequest when edit != null => "Minecraft rejected the requested input or edit payload.",
                     _ => $"Companion returned HTTP {(int)code}; expected 200. Redirects are not followed."
@@ -178,7 +195,14 @@ internal static class MinecraftCompanionClient
                 "connected" => CompanionEditPermission.Connected,
                 _ => CompanionEditPermission.Unknown
             };
-        return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission);
+        bool sharedConfirmation = false;
+        if (root.TryGetProperty("sharedConflictConfirmation", out var capability))
+        {
+            if (capability.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidDataException("Invalid sharedConflictConfirmation capability.");
+            sharedConfirmation = capability.GetBoolean();
+        }
+        return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission, sharedConfirmation);
     }
 
     private static void UniqueObject(JsonElement value)

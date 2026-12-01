@@ -80,15 +80,18 @@ public final class CompanionMod {
                     !input(selected).equals(request.expected())) {
                     future.complete(409); return;
                 }
-                // Require both old and new input to be unique (or unbound), even
-                // across different contexts, so the reverse edit is possible.
+                // Legacy requests require unique old/new keys. New requests
+                // explicitly confirm the exact set of shared inputs displayed
+                // by the desktop. Never change any of the other mappings.
+                var shared = new ArrayList<String>();
                 for (KeyMapping mapping : mappings) {
                     if (mapping == selected || mapping.isUnbound()) continue;
                     String key = input(mapping);
-                    if (key.equals(request.expected()) || key.equals(request.replacement())) {
-                        future.complete(409); return;
-                    }
+                    if (key.equals(request.expected()) || key.equals(request.replacement()))
+                        shared.add(field(mapping.getName(), 512, false) + "\t" + key +
+                            "\t" + modifier(mapping) + "\t" + context(mapping));
                 }
+                if (!request.permits(shared)) { future.complete(409); return; }
                 InputConstants.Key replacement = request.replacement().isEmpty() ?
                     InputConstants.UNKNOWN : InputConstants.getKey(request.replacement());
                 if (!request.replacement().isEmpty() && !replacement.getName().equals(request.replacement())) {
@@ -126,6 +129,18 @@ public final class CompanionMod {
         return mapping.isUnbound() ? "" : mapping.getKey().getName();
     }
 
+    private static String modifier(KeyMapping mapping) {
+        var modifier = mapping.getKeyModifier();
+        return modifier == null ? "unknown" :
+            modifier == KeyModifier.NONE ? "" : field(modifier.name(), 128, false);
+    }
+
+    private static String context(KeyMapping mapping) {
+        var context = mapping.getKeyConflictContext();
+        return context instanceof KeyConflictContext known
+            ? known.name().toLowerCase(Locale.ROOT) : "unknown";
+    }
+
     private byte[] snapshot(Minecraft client) {
         // Only invoked on the client game thread. Never mutate mappings or call Options.save().
         KeyMapping[] mappings = client.options.keyMappings;
@@ -138,6 +153,7 @@ public final class CompanionMod {
         root.addProperty("loaderVersion", field(loader, 100, false));
         root.addProperty("companionVersion", field(version, 100, false));
         root.addProperty("editPermission", editPermission(client));
+        root.addProperty("sharedConflictConfirmation", true);
         JsonArray actions = new JsonArray();
         Set<String> ids = new HashSet<>();
         for (KeyMapping mapping : mappings) {
@@ -149,12 +165,8 @@ public final class CompanionMod {
             row.addProperty("category", display(I18n.get(mapping.getCategory()), "unknown", 512));
             boolean bound = !mapping.isUnbound();
             row.addProperty("input", bound ? field(mapping.getKey().getName(), 512, false) : "");
-            var modifier = mapping.getKeyModifier();
-            row.addProperty("modifier", modifier == null ? "unknown" :
-                modifier == KeyModifier.NONE ? "" : field(modifier.name(), 128, false));
-            var context = mapping.getKeyConflictContext();
-            row.addProperty("context", context instanceof KeyConflictContext known
-                ? known.name().toLowerCase(Locale.ROOT) : "unknown");
+            row.addProperty("modifier", modifier(mapping));
+            row.addProperty("context", context(mapping));
             row.addProperty("bound", bound);
             actions.add(row);
         }

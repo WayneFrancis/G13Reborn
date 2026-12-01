@@ -27,3 +27,8 @@ Build with the locally generated wrapper (`./gradlew.bat build` on Windows) or i
 ## 0.3.0 feedback
 
 Replace 0.2.0 with 0.3.0 (never keep both JARs). The desktop permission line is refreshed with Read live actions and immediately before the edit preview. If permission is disabled, follow the message; if it changes before POST, Minecraft rejects the request. A success dialog requires the acknowledged edit and a matching reread. The last edit line survives filtering and ordinary reads; uncertain outcomes require a manual refresh before retry. Older mod snapshots are readable but editing from the updated desktop requires reported enabled permission.
+
+
+## 0.4.0 shared-key review
+
+Replace 0.3.0 with only 0.4.0 to allow intentional shared assignments. Review the full list of other mappings and explicitly Apply anyway; nothing is automatically unbound. A stale conflict preview is refused on the game thread. All existing permission and key restrictions remain. Grid filters and keyboard capture are desktop features also usable with 0.3.0. Capture is a Windows key-ID interpretation, not a Minecraft scancode or joystick capture.

@@ -97,9 +97,26 @@ public final class LocalActionServerSmoke {
             var store = new JoystickBindingStore(storeDir, id1);
             var moved = new JoystickBindingStore(storeDir, id2);
             check(store.load().isEmpty(), "Missing binding file loads empty");
-            store.save(java.util.Map.of(1, "key.inventory", 32, "key.drop", 5, "key.jump"));
-            check(moved.path().equals(store.path()) && moved.load().equals(java.util.Map.of(
-                1, "key.inventory", 32, "key.drop", 5, "key.jump")), "Binding roundtrip ignores temporary slot");
+            var autoPlan = java.util.Map.of(1, ClickAssignmentPlan.Assignment.auto("key.inventory"),
+                32, ClickAssignmentPlan.Assignment.auto("key.drop"), 5, ClickAssignmentPlan.Assignment.auto("key.jump"));
+            store.save(autoPlan);
+            check(moved.path().equals(store.path()) && moved.load().equals(autoPlan),
+                "Binding roundtrip ignores temporary slot; v1 loads Auto");
+            String legacyText = java.nio.file.Files.readString(store.path());
+            check(legacyText.startsWith("g13reborn-joystick-bindings-v1\n"), "Auto-only plan stays v1");
+            var modesPlan = java.util.Map.of(1, ClickAssignmentPlan.Assignment.auto("key.inventory"),
+                32, new ClickAssignmentPlan.Assignment("key.drop", ClickAssignmentPlan.Mode.CLICK),
+                5, new ClickAssignmentPlan.Assignment("key.jump", ClickAssignmentPlan.Mode.HOLD));
+            store.save(modesPlan);
+            check(moved.load().equals(modesPlan), "All three modes survive v2 roundtrip");
+            check(java.nio.file.Files.readString(store.path()).startsWith("g13reborn-joystick-bindings-v2\n"),
+                "Explicit modes use v2");
+            java.nio.file.Files.writeString(store.path(), java.nio.file.Files.readString(store.path()).replace("\tHOLD\n", "\tINVALID\n"));
+            boolean invalidMode = false;
+            try { store.load(); } catch (java.io.IOException e) { invalidMode = true; }
+            check(invalidMode, "Unknown persisted mode rejected");
+            java.nio.file.Files.writeString(store.path(), legacyText);
+            check(store.load().equals(autoPlan), "Original v1 plan remains readable");
             check(new JoystickBindingStore(storeDir, other).load().isEmpty(), "Different model isolated");
             String savedText = java.nio.file.Files.readString(store.path());
             check(!savedText.contains("armed"), "No runtime arm state saved");
@@ -107,7 +124,7 @@ public final class LocalActionServerSmoke {
             check(store.load().isEmpty(), "Explicitly clearing saved bindings");
             java.nio.file.Files.writeString(store.path(), "corrupt");
             boolean badFile = false;
-            try { store.save(java.util.Map.of(1, "key.inventory")); }
+            try { store.save(java.util.Map.of(1, ClickAssignmentPlan.Assignment.auto("key.inventory"))); }
             catch (java.io.IOException e) { badFile = true; }
             check(badFile && java.nio.file.Files.readString(store.path()).equals("corrupt"),
                 "Corrupt file preserved on save");

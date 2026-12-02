@@ -40,7 +40,7 @@ final class InventoryButtonTrial {
     String report() { return multiSelected ? multi.report() : status; }
     MultiClickTrial multi() { return multi; }
 
-    boolean armMultiple(JoystickObservation.Identity identity, java.util.Map<Integer, String> assignments) {
+    boolean armMultiple(JoystickObservation.Identity identity, java.util.Map<Integer, ClickAssignmentPlan.Assignment> assignments) {
         if (device != null) return false;
         multiSelected = true;
         return multi.arm(identity, assignments);

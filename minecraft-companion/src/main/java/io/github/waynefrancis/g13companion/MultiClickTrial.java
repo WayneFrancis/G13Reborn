@@ -38,9 +38,18 @@ final class MultiClickTrial {
         return Kind.CLICK;
     }
 
-    static String modeLabel(Minecraft mc, String id) {
-        KeyMapping mapping = InventoryButtonTrial.findUnique(mc, id);
-        return mapping == null ? "missing" : kind(mc, mapping).name().toLowerCase(Locale.ROOT);
+    private static Kind effectiveKind(Minecraft mc, KeyMapping mapping, ClickAssignmentPlan.Mode mode) {
+        return switch (mode) {
+            case AUTO -> kind(mc, mapping);
+            case CLICK -> Kind.CLICK;
+            case HOLD -> Kind.HOLD;
+        };
+    }
+
+    static String modeLabel(Minecraft mc, ClickAssignmentPlan.Assignment assignment) {
+        KeyMapping mapping = InventoryButtonTrial.findUnique(mc, assignment.id());
+        if (!InventoryButtonTrial.supportedMapping(mapping)) return "unavailable";
+        return effectiveKind(mc, mapping, assignment.mode()).name().toLowerCase(Locale.ROOT);
     }
 
     private JoystickObservation.Identity device;
@@ -71,11 +80,11 @@ final class MultiClickTrial {
         return new JoystickBindingStore(Minecraft.getInstance().gameDirectory.toPath(), identity);
     }
 
-    Map<Integer, String> draftFor(JoystickObservation.Identity identity) throws java.io.IOException {
+    Map<Integer, ClickAssignmentPlan.Assignment> draftFor(JoystickObservation.Identity identity) throws java.io.IOException {
         return store(identity).load();
     }
 
-    boolean saveDraft(JoystickObservation.Identity identity, Map<Integer, String> assignments) {
+    boolean saveDraft(JoystickObservation.Identity identity, Map<Integer, ClickAssignmentPlan.Assignment> assignments) {
         Minecraft mc = Minecraft.getInstance();
         if (armed() || mc.level != null || mc.getConnection() != null) {
             status = "Not saved: stop the trial and disconnect first.";
@@ -93,7 +102,7 @@ final class MultiClickTrial {
         }
     }
 
-    boolean arm(JoystickObservation.Identity identity, Map<Integer, String> assignments) {
+    boolean arm(JoystickObservation.Identity identity, Map<Integer, ClickAssignmentPlan.Assignment> assignments) {
         Minecraft mc = Minecraft.getInstance();
         if (armed() || mc.level != null || mc.getConnection() != null) {
             status = "Not armed: stop the previous trial and disconnect first.";
@@ -104,13 +113,14 @@ final class MultiClickTrial {
                 identity.name().equals("(unknown)") || identity.guid().equals("(unknown)") ||
                 InventoryButtonTrial.uniqueSlot(identity) != identity.slot())
                 throw new IllegalArgumentException("Select a unique readable joystick.");
-            var plan = ClickAssignmentPlan.validate(assignments, identity.buttons());
+            var plan = ClickAssignmentPlan.validateAssignments(assignments, identity.buttons());
             var next = new ArrayList<Binding>();
             for (var e : plan.entrySet()) {
-                KeyMapping mapping = InventoryButtonTrial.findUnique(mc, e.getValue());
+                var assignment = e.getValue();
+                KeyMapping mapping = InventoryButtonTrial.findUnique(mc, assignment.id());
                 if (!InventoryButtonTrial.supportedMapping(mapping))
-                    throw new IllegalArgumentException("Missing, ambiguous or unsupported action: " + e.getValue());
-                next.add(new Binding(e.getKey(), e.getValue(), mapping, kind(mc, mapping)));
+                    throw new IllegalArgumentException("Missing, ambiguous or unsupported action: " + assignment.id());
+                next.add(new Binding(e.getKey(), assignment.id(), mapping, effectiveKind(mc, mapping, assignment.mode())));
             }
             // Validate all mappings before saving; do not arm if saving fails.
             store(identity).save(plan);

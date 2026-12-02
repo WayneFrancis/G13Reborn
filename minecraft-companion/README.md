@@ -82,3 +82,8 @@ Install only 0.13.0. Repeat the five-button configuration from 0.12.0: 1 Invento
 ## 0.14.0 persistent bindings
 
 Install only 0.14.0 (includes 0.13.0 movement fixes). Multiple assignments... loads saved assignments for selected unique device model. Save bindings without activating; Save + arm saves validated plan and arms explicitly. After restart, reopen editor and verify same assignments, inactive until arm. Files in instance config/g13reborn-joystick-bindings/; slot-independent fingerprint; corrupt files retained, do not silently replace. Cancel discards unsaved changes; empty Save clears. Prior releases kept mappings only in memory. Test restart and 5-button movement setup.
+
+
+## 0.15.0 selectable input mode
+
+Existing 0.14.0 saved assignments load Auto. Select a row, cycle Mode: Auto / Click / Hold, Save + arm. Auto preserves known movement and inventory behavior. Click is one queued press; Hold is momentary isDown only, no click. Try a harmless mod action requiring a held state; not all mods use compatible APIs. Save persists modes; older releases cannot read v2 files containing overrides. No auto-arm or multiplayer yet.

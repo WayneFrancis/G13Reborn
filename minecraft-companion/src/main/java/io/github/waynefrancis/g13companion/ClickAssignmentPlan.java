@@ -5,6 +5,27 @@ import java.util.*;
 /** Immutable one-to-one raw button / action ID plan, independent of Minecraft. */
 final class ClickAssignmentPlan {
     static final int MAX_BUTTONS = 32;
+    enum Mode { AUTO, CLICK, HOLD }
+    record Assignment(String id, Mode mode) {
+        Assignment {
+            Objects.requireNonNull(id, "action ID");
+            Objects.requireNonNull(mode, "mode");
+        }
+        static Assignment auto(String id) { return new Assignment(id, Mode.AUTO); }
+    }
+
+    static NavigableMap<Integer, Assignment> validateAssignments(Map<Integer, Assignment> assignments, int available) {
+        var ids = new TreeMap<Integer, String>();
+        for (var e : assignments.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null)
+                throw new IllegalArgumentException("Invalid button assignment.");
+            ids.put(e.getKey(), e.getValue().id());
+        }
+        var validated = validate(ids, available);
+        var result = new TreeMap<Integer, Assignment>();
+        for (int button : validated.keySet()) result.put(button, assignments.get(button));
+        return Collections.unmodifiableNavigableMap(result);
+    }
 
     static NavigableMap<Integer, String> validate(Map<Integer, String> assignments, int available) {
         int limit = Math.min(MAX_BUTTONS, available);

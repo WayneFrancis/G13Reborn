@@ -13,13 +13,13 @@ final class MultiClickScreen extends Screen {
     private final Screen parent;
     private final InventoryButtonTrial controller;
     private final JoystickObservation.Identity device;
-    private final Map<Integer, String> draft;
+    private final Map<Integer, ClickAssignmentPlan.Assignment> draft;
     private final int limit;
     private final SingleButtonCapture capture = new SingleButtonCapture();
     private final List<Button> rows = new ArrayList<>();
     private int selected = 1, page;
     private boolean capturing;
-    private Button previous, next, choose, remove, captureButton, arm, save;
+    private Button previous, next, choose, remove, captureButton, arm, save, mode;
     private boolean loadFailed;
     private String message = "";
 
@@ -65,18 +65,29 @@ final class MultiClickScreen extends Screen {
             int button = selected;
             minecraft.setScreen(new RegisteredActionPicker(this, id -> {
                 for (var e : draft.entrySet()) {
-                    if (e.getKey() != button && e.getValue().equals(id)) {
+                    if (e.getKey() != button && e.getValue().id().equals(id)) {
                         message = "Already assigned to button " + e.getKey() + ". Remove that assignment first.";
                         return;
                     }
                 }
-                draft.put(button, id);
+                var old = draft.get(button);
+                if (old == null || !old.id().equals(id))
+                    draft.put(button, ClickAssignmentPlan.Assignment.auto(id));
                 message = "Draft button " + button + " assigned. Not armed.";
             }));
-        }).bounds(c - 150, height - 66, 150, 20).build());
-        remove = addRenderableWidget(Button.builder(Component.literal("Remove assignment"), b -> {
+        }).bounds(c - 150, height - 66, 100, 20).build());
+        mode = addRenderableWidget(Button.builder(Component.literal("Mode: Auto"), b -> {
+            var old = draft.get(selected);
+            if (old == null) return;
+            var modes = ClickAssignmentPlan.Mode.values();
+            var nextMode = modes[(old.mode().ordinal() + 1) % modes.length];
+            draft.put(selected, new ClickAssignmentPlan.Assignment(old.id(), nextMode));
+            message = "Draft mode changed. Save to keep it.";
+            refresh();
+        }).bounds(c - 47, height - 66, 100, 20).build());
+        remove = addRenderableWidget(Button.builder(Component.literal("Remove"), b -> {
             draft.remove(selected); message = "Draft assignment removed."; refresh();
-        }).bounds(c + 3, height - 66, 147, 20).build());
+        }).bounds(c + 56, height - 66, 94, 20).build());
         save = addRenderableWidget(Button.builder(Component.literal("Save bindings"), b -> {
             controller.multi().saveDraft(device, draft);
             message = controller.multi().status();
@@ -99,9 +110,11 @@ final class MultiClickScreen extends Screen {
             int button = page * rows.size() + i + 1;
             Button row = rows.get(i);
             row.visible = row.active = button <= limit;
-            String id = draft.get(button);
+            var assignment = draft.get(button);
             String label = (button == selected ? "> " : "") + "Button " + button + " | " +
-                (id == null ? "(unassigned)" : I18n.get(id) + " [" + MultiClickTrial.modeLabel(minecraft, id) + "] | " + id);
+                (assignment == null ? "(unassigned)" : I18n.get(assignment.id()) + " [" +
+                    assignment.mode().name().toLowerCase(Locale.ROOT) + ": " +
+                    MultiClickTrial.modeLabel(minecraft, assignment) + "] | " + assignment.id());
             row.setMessage(Component.literal(font.plainSubstrByWidth(label, Math.max(1, width - 38))));
         }
         previous.active = page > 0;
@@ -110,6 +123,10 @@ final class MultiClickScreen extends Screen {
         captureButton.setMessage(Component.literal(capturing ? "Cancel capture" : "Capture button"));
         choose.active = limit > 0 && !capturing && !loadFailed;
         remove.active = !capturing && !loadFailed && draft.containsKey(selected);
+        mode.active = remove.active;
+        var assignment = draft.get(selected);
+        mode.setMessage(Component.literal("Mode: " + (assignment == null ? "-" :
+            switch (assignment.mode()) { case AUTO -> "Auto"; case CLICK -> "Click"; case HOLD -> "Hold"; })));
         save.active = !capturing && !loadFailed;
         arm.active = !capturing && !loadFailed && !draft.isEmpty();
         arm.setMessage(Component.literal("Save + arm (" + draft.size() + ")"));
@@ -153,7 +170,7 @@ final class MultiClickScreen extends Screen {
         super.render(g, mx, my, partial);
         g.drawCenteredString(font, title, width / 2, 8, 0xffffff);
         line(g, device.name() + " | " + draft.size() + "/" + limit + " assigned | private world only", 24);
-        line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Movement hold; inventory toggle", height - 43);
+        line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Auto / Click / Hold", height - 43);
         line(g, message, height - 32);
     }
     @Override public void onClose() { minecraft.setScreen(parent); }

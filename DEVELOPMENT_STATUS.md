@@ -606,3 +606,8 @@ User reports button 11 Toggle engine added in desktop editor, saved with Minecra
 ## 0.16.0 companion live-save groundwork
 
 User confirmed global Java process guard caused desktop refusal before any write; ATM10 restart main menu ~3 min and world ~3 min impractical, opaque hash names problematic. Companion adds authenticated POST /v1/joystick-bindings, snapshot unique joystick plans with canonical SHA256 revision, game-thread disconnected config permission and disarmed gate; validates changed live mappings, no path accepted, no auto-arm. Named file slug + 12-char fingerprint, full header identity validation, old hash-only fallback, explicit save migrates after original readable timestamped .bak and verified atomic replacement. CI pending; desktop client follow-up required. User's supplied plan has key.forward explicitly CLICK, keep it unchanged unless user selects Auto/Hold. Main untouched.
+
+
+## 0.16.0 desktop live paired joystick editor
+
+Companion groundwork commit 1993b38. Desktop now uses paired device snapshots with validated base64 plan/fingerprint/revision and authenticated save endpoint; defaults to vJoy, no manual file picking or Java process guard, fresh permission/stale preflight and verified post-save reread. Both desktop and companion upgrade needed; no in-world editing yet, return to menu but retain running Minecraft and pairing. Existing file migrates on save, old backup retained under readable name. 0.15.0 editor failure diagnosed as global Java guard, not actual disk corruption. CI and manual test pending. Main untouched.

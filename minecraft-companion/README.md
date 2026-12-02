@@ -87,3 +87,8 @@ Install only 0.14.0 (includes 0.13.0 movement fixes). Multiple assignments... lo
 ## 0.15.0 selectable input mode
 
 Existing 0.14.0 saved assignments load Auto. Select a row, cycle Mode: Auto / Click / Hold, Save + arm. Auto preserves known movement and inventory behavior. Click is one queued press; Hold is momentary isDown only, no click. Try a harmless mod action requiring a held state; not all mods use compatible APIs. Save persists modes; older releases cannot read v2 files containing overrides. No auto-arm or multiplayer yet.
+
+
+## 0.16.0 live saves
+
+Keep Minecraft open at the disconnected companion config screen. Start pairing, enable keybinding edits, cancel armed trial. Desktop Read live actions > Joystick assignments..., select vJoy Device, edit and save. Companion performs save and desktop verifies reread; no arbitrary Java-process check, no manual file browsing, no game restart. After save arm in Minecraft as before. Pairing listener remains active while leaving config screen, but edit permission must be re-enabled on returning. No world-connected edits yet. Old hash-only plans are read and moved to readable device-name/short-fingerprint filenames on successful save; original timestamped .bak retained.

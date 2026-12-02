@@ -12,7 +12,15 @@ internal sealed record CompanionAction(string Id, string Description, string Cat
 internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderVersion,
     string CompanionVersion, IReadOnlyList<CompanionAction> Actions,
     CompanionEditPermission EditPermission = CompanionEditPermission.Unknown,
-    bool SharedConflictConfirmation = false);
+    bool SharedConflictConfirmation = false,
+    bool JoystickBindingEdits = false, bool JoystickEditAllowed = false,
+    IReadOnlyList<CompanionJoystickDevice>? JoystickDevices = null);
+
+internal sealed record CompanionJoystickDevice(string Id, string Name, string Path,
+    string Revision, JoystickBindingFile? File, string? Error)
+{
+    public override string ToString() => Name + " — " + System.IO.Path.GetFileName(Path);
+}
 
 internal enum CompanionEditPermission { Unknown, Enabled, Disabled, ScreenClosed, Connected }
 
@@ -76,8 +84,20 @@ internal static class MinecraftCompanionClient
             throw new InvalidDataException("Unexpected edit response. Read live actions to verify the outcome.");
     }
 
+    internal static async Task SaveJoystickAsync(int port, string token, CompanionJoystickDevice device,
+        IReadOnlyDictionary<int, JoystickAssignment> assignments, CancellationToken cancellationToken = default)
+    {
+        if (device.File == null) throw new InvalidOperationException("Device bindings are unreadable.");
+        byte[] header = Encoding.ASCII.GetBytes(device.Id + "\n" + device.Revision + "\n");
+        byte[] body = header.Concat(MinecraftJoystickBindings.Encode(device.File, assignments)).ToArray();
+        var reply = await RequestAsync(port, token, body, cancellationToken, "joystick-bindings").ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(reply);
+        UniqueObject(doc.RootElement);
+        if (Field(doc.RootElement, "status", 32) != "applied") throw new InvalidDataException("Save acknowledgment invalid.");
+    }
+
     private static async Task<byte[]> RequestAsync(int port, string token, byte[]? edit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string editRoute = "rebind")
     {
         if (port is < 1024 or > 65535)
             throw new ArgumentException("Enter the companion's port (1024–65535).");
@@ -95,7 +115,7 @@ internal static class MinecraftCompanionClient
         };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         using var request = new HttpRequestMessage(edit == null ? HttpMethod.Get : HttpMethod.Post,
-            new Uri($"http://127.0.0.1:{port}/v1/" + (edit == null ? "actions" : "rebind")));
+            new Uri($"http://127.0.0.1:{port}/v1/" + (edit == null ? "actions" : editRoute)));
         if (edit != null)
         {
             request.Content = new ByteArrayContent(edit);
@@ -114,6 +134,8 @@ internal static class MinecraftCompanionClient
                 string message = code switch
                 {
                     HttpStatusCode.Unauthorized => "Pairing rejected. Verify the current companion token.",
+                    HttpStatusCode.Forbidden when editRoute == "joystick-bindings" => "Save rejected: leave the world, stop any armed trial, open the companion config screen and enable keybinding edits.",
+                    HttpStatusCode.Conflict when editRoute == "joystick-bindings" => "Save rejected: device, bindings or registered actions changed. Reload live bindings.",
                     HttpStatusCode.Forbidden when edit != null => "Minecraft did not permit the edit. Stay disconnected, open its companion config screen and click Enable keybinding edits.",
                     HttpStatusCode.Forbidden => "Pairing rejected. Verify the current companion token.",
                     HttpStatusCode.Conflict when edit != null => "Edit rejected: assignment or reviewed conflicts changed, unsupported modifier, duplicate ID or unconfirmed shared input. Read live actions again.",
@@ -202,7 +224,44 @@ internal static class MinecraftCompanionClient
                 throw new InvalidDataException("Invalid sharedConflictConfirmation capability.");
             sharedConfirmation = capability.GetBoolean();
         }
-        return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission, sharedConfirmation);
+        bool joystickEdits = OptionalBool(root, "joystickBindingEdits");
+        bool joystickAllowed = OptionalBool(root, "joystickEditAllowed");
+        var devices = new List<CompanionJoystickDevice>();
+        if (root.TryGetProperty("joystickDevices", out var deviceRows))
+        {
+            if (deviceRows.ValueKind != JsonValueKind.Array || deviceRows.GetArrayLength() > 16)
+                throw new InvalidDataException("Invalid joystick device list.");
+            var deviceIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in deviceRows.EnumerateArray())
+            {
+                UniqueObject(row);
+                string id = Field(row, "id", 64), name = Field(row, "name", 256), path = Field(row, "path", 4096);
+                if (!Regex.IsMatch(id, @"\A[0-9a-f]{64}\z") || !deviceIds.Add(id))
+                    throw new InvalidDataException("Invalid joystick identity.");
+                if (row.TryGetProperty("error", out _))
+                {
+                    devices.Add(new(id, name, path, "", null, Field(row, "error", 1024)));
+                    continue;
+                }
+                string revision = Field(row, "revision", 64);
+                byte[] bytes = Convert.FromBase64String(Field(row, "content", 90000));
+                var file = MinecraftJoystickBindings.Parse(path, bytes);
+                if (file.DeviceName != name || Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Header))).ToLowerInvariant() != id ||
+                    Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() != revision)
+                    throw new InvalidDataException("Joystick snapshot fingerprint mismatch.");
+                devices.Add(new(id, name, path, revision, file, null));
+            }
+        }
+        return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission, sharedConfirmation,
+            joystickEdits, joystickAllowed, devices.AsReadOnly());
+    }
+
+    private static bool OptionalBool(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out var value)) return false;
+        if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Invalid " + name);
+        return value.GetBoolean();
     }
 
     private static void UniqueObject(JsonElement value)

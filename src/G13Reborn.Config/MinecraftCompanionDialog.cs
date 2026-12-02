@@ -87,7 +87,7 @@ internal sealed class MinecraftCompanionDialog : Form
         _joystick.Click += (_, _) =>
         {
             if (_pending != null || _snapshot == null) return;
-            using var dialog = new MinecraftJoystickBindingsDialog(_snapshot);
+            using var dialog = new MinecraftJoystickBindingsDialog(_snapshot, (int)_port.Value, _token.Text);
             dialog.ShowDialog(this);
         };
         _grid.MultiSelect = false;
@@ -149,8 +149,7 @@ internal sealed class MinecraftCompanionDialog : Form
     {
         var action = SelectedAction();
         _joystick.Enabled = _pending == null && _snapshot != null &&
-            Version.TryParse(_snapshot.CompanionVersion, out var joystickVersion) &&
-            joystickVersion >= new Version(0, 14, 0);
+            _snapshot.JoystickBindingEdits;
         _edit.Enabled = _pending == null && _snapshot != null &&
             Version.TryParse(_snapshot.CompanionVersion, out var version) && version >= new Version(0, 2, 0) &&
             action != null && action.Modifier.Length == 0 &&

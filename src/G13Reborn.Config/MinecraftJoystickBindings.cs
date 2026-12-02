@@ -51,7 +51,12 @@ internal static class MinecraftJoystickBindings
         if (parent == null || !parent.Name.Equals("g13reborn-joystick-bindings", StringComparison.OrdinalIgnoreCase) ||
             parent.Parent?.Name.Equals("config", StringComparison.OrdinalIgnoreCase) != true)
             throw new InvalidDataException("Select an existing companion file from config\\g13reborn-joystick-bindings.");
-        byte[] bytes = ReadBytes(path);
+        return Parse(path, ReadBytes(path));
+    }
+
+    internal static JoystickBindingFile Parse(string path, byte[] bytes)
+    {
+        if (bytes.Length > MaxBytes) throw new InvalidDataException("Binding file exceeds 64 KiB.");
         string content = Utf8.GetString(bytes);
         if (content.StartsWith('\uFEFF')) content = content[1..];
         string[] lines = content.Replace("\r\n", "\n").Split('\n');
@@ -65,8 +70,12 @@ internal static class MinecraftJoystickBindings
             !Number(fields[3], 1, 512, out int buttons) ||
             !Number(fields[4], 0, 64, out _) || !Number(fields[5], 0, 64, out _))
             throw new InvalidDataException("Invalid device identity header.");
-        string expected = Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(header))).ToLowerInvariant() + ".txt";
-        if (!System.IO.Path.GetFileName(path).Equals(expected, StringComparison.Ordinal))
+        string hash = Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(header))).ToLowerInvariant();
+        string slug = Regex.Replace(fields[1].ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        if (slug.Length == 0) slug = "joystick";
+        if (slug.Length > 40) slug = slug[..40];
+        string name = System.IO.Path.GetFileName(path);
+        if (name != hash + ".txt" && name != slug + "-" + hash[..12] + ".txt")
             throw new InvalidDataException("File name does not match the device identity fingerprint.");
         int limit = Math.Min(32, buttons);
         var result = new SortedDictionary<int, JoystickAssignment>();

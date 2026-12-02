@@ -31,8 +31,7 @@ public final class HeldInputOverlay {
             mc.isPaused() || mc.player == null || !mc.player.isAlive() ||
             mc.player.isSpectator() || mc.player.isPassenger() ||
             mc.player.containerMenu != mc.player.inventoryMenu) return false;
-        var server = mc.getSingleplayerServer();
-        return server != null && !server.isPublished() &&
+        return mc.getConnection() != null &&
             InventoryButtonTrial.supportedMapping(mapping) && mapping.getKeyConflictContext().isActive();
     }
 }

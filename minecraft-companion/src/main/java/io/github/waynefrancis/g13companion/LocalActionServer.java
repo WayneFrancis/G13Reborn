@@ -16,7 +16,7 @@ final class LocalActionServer implements AutoCloseable {
     private final ServerSocket listener;
     private final String token;
     private final Supplier<CompletableFuture<byte[]>> snapshot;
-    private final BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind, joystickSave;
+    private final BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind, joystickSave, joystickActivation;
     private final ScheduledExecutorService deadlines;
     private final Thread worker;
     private volatile boolean closed;
@@ -34,9 +34,17 @@ final class LocalActionServer implements AutoCloseable {
     LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
                       BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind,
                       BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickSave) throws IOException {
+        this(snapshot, rebind, joystickSave, null);
+    }
+
+    LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickSave,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickActivation) throws IOException {
         this.snapshot = Objects.requireNonNull(snapshot);
         this.rebind = rebind;
         this.joystickSave = joystickSave;
+        this.joystickActivation = joystickActivation;
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         token = HexFormat.of().formatHex(secret);
@@ -96,7 +104,8 @@ final class LocalActionServer implements AutoCloseable {
         if (header == null) { respond(out, 400, "Bad Request", new byte[0]); return; }
         String[] lines = new String(header, StandardCharsets.US_ASCII).split("\r\n");
         boolean joystick = lines.length > 0 && lines[0].equals("POST /v1/joystick-bindings HTTP/1.1") && joystickSave != null;
-        boolean edit = joystick || (lines.length > 0 && lines[0].equals("POST /v1/rebind HTTP/1.1") && rebind != null);
+        boolean activation = lines.length > 0 && lines[0].equals("POST /v1/joystick-activation HTTP/1.1") && joystickActivation != null;
+        boolean edit = activation || joystick || (lines.length > 0 && lines[0].equals("POST /v1/rebind HTTP/1.1") && rebind != null);
         if (lines.length == 0 || (!edit && !lines[0].equals("GET /v1/actions HTTP/1.1"))) {
             respond(out, 404, "Not Found", new byte[0]); return;
         }
@@ -121,7 +130,8 @@ final class LocalActionServer implements AutoCloseable {
         }
         if (closed) return;
         if (edit) {
-            handleEdit(in, out, fields, joystick ? joystickSave : rebind, joystick ? 65792 : 4096);
+            handleEdit(in, out, fields, activation ? joystickActivation : joystick ? joystickSave : rebind,
+                activation ? 134 : joystick ? 65792 : 4096);
             return;
         }
         CompletableFuture<byte[]> future = null;

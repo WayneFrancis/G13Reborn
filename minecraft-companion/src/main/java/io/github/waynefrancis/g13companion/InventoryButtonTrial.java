@@ -40,6 +40,13 @@ final class InventoryButtonTrial {
     String report() { return multiSelected ? multi.report() : status; }
     MultiClickTrial multi() { return multi; }
 
+    boolean armSaved(Minecraft mc, JoystickObservation.Identity identity,
+                     java.util.Map<Integer, ClickAssignmentPlan.Assignment> assignments) {
+        if (armed()) return false;
+        multiSelected = true;
+        return multi.armSaved(mc, identity, assignments);
+    }
+
     boolean armMultiple(JoystickObservation.Identity identity, java.util.Map<Integer, ClickAssignmentPlan.Assignment> assignments) {
         if (device != null) return false;
         multiSelected = true;

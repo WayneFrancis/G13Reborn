@@ -626,3 +626,8 @@ User confirms retained pairing works. Windows CI 46804104741 passed. Added separ
 ## Desktop nullable warning cleanup
 
 User reports CS8600 and CS8602 at the two ComboBox.Items casts in MinecraftJoystickBindingsDialog.PopulateDevices on the earlier desktop checkout, before pulling 0.17.0. Both casts also present in 0.17.0; replace with type patterns to guard null and non-device items without suppressing nullable analysis. Preserve selected ID and default vJoy selection. Prior 0.17.0 Windows CI 46805178663 and Java CI 46805178546 both succeeded; in-world feature still awaiting user test. This change is desktop-only, companion remains 0.17.0. New Windows CI pending. Main untouched.
+
+
+## 0.18.0 multiplayer multi-plan support, companion groundwork
+
+User confirms singleplayer bindings work but multiplayer not; 0.17 deliberately restricted network/LAN. Warning cleanup Windows CI 46806080907 passed. Multi trial and overlay now permit ready connected worlds, retain exact world/connection identity, cancel on change or loss, retain focus/context/neutral gates. Live edit grant retained across network/LAN, mutation requires suspended ready world or authorized menu. New bounded authenticated joystick-activation route (arm LF fingerprint LF revision, or disarm), saved plan validation, game-thread authorization, active status. Legacy single-action trials remain private-only, keyboard edits unchanged. No automatic arming or direct packet generation. Desktop integration follows; CI/runtime pending. Main untouched.

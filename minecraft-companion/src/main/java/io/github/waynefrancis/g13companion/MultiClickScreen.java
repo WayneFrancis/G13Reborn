@@ -169,7 +169,7 @@ final class MultiClickScreen extends Screen {
     @Override public void render(GuiGraphics g, int mx, int my, float partial) {
         super.render(g, mx, my, partial);
         g.drawCenteredString(font, title, width / 2, 8, 0xffffff);
-        line(g, device.name() + " | " + draft.size() + "/" + limit + " assigned | private world only", 24);
+        line(g, device.name() + " | " + draft.size() + "/" + limit + " assigned | singleplayer / multiplayer", 24);
         line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Auto / Click / Hold", height - 43);
         line(g, message, height - 32);
     }

@@ -3,14 +3,15 @@ package io.github.waynefrancis.g13companion;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import org.lwjgl.glfw.GLFW;
 import java.nio.ByteBuffer;
 import java.util.*;
 
-/** Multiple independent, targeted one-click bindings. Session only; explicit arm
- * for each private singleplayer world. Only binding plans are persisted. */
+/** Multiple independent targeted bindings. Explicit arm per world/connection;
+ * only saved plans are persisted. Client-side singleplayer, LAN and server input. */
 final class MultiClickTrial {
     private static final class Binding {
         final int button;
@@ -57,6 +58,7 @@ final class MultiClickTrial {
     private final List<Binding> bindings = new ArrayList<>();
     private final List<Binding> pending = new ArrayList<>();
     private ClientLevel world;
+    private ClientPacketListener connection;
     private Screen previousScreen;
     private String status = "Multiple actions not armed.";
 
@@ -85,7 +87,7 @@ final class MultiClickTrial {
                        JoystickBindingStore store, Map<Integer, ClickAssignmentPlan.Assignment> plan) throws java.io.IOException {
         if (!activeFor(identity) || !pending.isEmpty() ||
             InventoryButtonTrial.uniqueSlot(identity) != identity.slot() ||
-            (world != null && world != mc.level)) return 409;
+            (world != null && (world != mc.level || connection != mc.getConnection()))) return 409;
         List<Binding> next;
         try { next = prepare(mc, identity, plan); }
         catch (IllegalArgumentException e) { return 409; }
@@ -162,19 +164,42 @@ final class MultiClickTrial {
             var next = prepare(mc, identity, plan);
             // Validate all mappings before saving; do not arm if saving fails.
             store(identity).save(plan);
-            bindings.clear();
-            bindings.addAll(next);
-            pending.clear();
-            device = identity;
-            activePlan = Map.copyOf(plan);
-            world = null;
-            previousScreen = null;
-            status = "Saved and armed " + bindings.size() + " bindings. Enter a private singleplayer world.";
+            install(mc, identity, plan, next);
             return true;
         } catch (java.io.IOException | RuntimeException e) {
             status = "Not armed: " + e.getMessage();
             return false;
         }
+    }
+
+    // Explicit desktop arm uses saved bindings, never an unsaved draft.
+    boolean armSaved(Minecraft mc, JoystickObservation.Identity identity,
+                     Map<Integer, ClickAssignmentPlan.Assignment> assignments) {
+        if (armed() || InventoryButtonTrial.uniqueSlot(identity) != identity.slot() ||
+            (mc.level == null ? mc.getConnection() != null : mc.getConnection() == null || mc.player == null)) return false;
+        try {
+            var plan = ClickAssignmentPlan.validateAssignments(assignments, identity.buttons());
+            var next = prepare(mc, identity, plan);
+            install(mc, identity, plan, next);
+            return true;
+        } catch (RuntimeException e) {
+            status = "Not armed: " + e.getMessage();
+            return false;
+        }
+    }
+
+    private void install(Minecraft mc, JoystickObservation.Identity identity,
+                         Map<Integer, ClickAssignmentPlan.Assignment> plan, List<Binding> next) {
+        resetGates();
+        bindings.clear();
+        bindings.addAll(next);
+        pending.clear();
+        device = identity;
+        activePlan = Map.copyOf(plan);
+        world = mc.level;
+        connection = world == null ? null : mc.getConnection();
+        previousScreen = mc.screen;
+        status = "Armed " + bindings.size() + " bindings. Release buttons before gameplay.";
     }
 
     private void resetGates() {
@@ -192,6 +217,7 @@ final class MultiClickTrial {
         device = null;
         activePlan = Map.of();
         world = null;
+        connection = null;
         previousScreen = null;
         status = reason;
     }
@@ -222,12 +248,14 @@ final class MultiClickTrial {
                 else resetGates();
                 return;
             }
-            var server = mc.getSingleplayerServer();
-            if (server == null || server.isPublished()) {
-                cancel("Multiple actions cancelled: private singleplayer only."); return;
+            var currentConnection = mc.getConnection();
+            if (currentConnection == null) {
+                cancel("Multiple actions cancelled: connection unavailable."); return;
             }
-            if (world == null) world = mc.level;
-            if (world != mc.level) { cancel("Multiple actions cancelled: world changed."); return; }
+            if (world == null) { world = mc.level; connection = currentConnection; }
+            if (world != mc.level || connection != currentConnection) {
+                cancel("Multiple actions cancelled: world or connection changed."); return;
+            }
             if (mc.screen != previousScreen) {
                 previousScreen = mc.screen;
                 resetGates();

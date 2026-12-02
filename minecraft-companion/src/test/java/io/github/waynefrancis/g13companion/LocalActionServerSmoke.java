@@ -159,11 +159,13 @@ public final class LocalActionServerSmoke {
         check(!LiveJoystickEditGate.allows(true, false, true, true, true, true, true),
             "Screen-only grant cannot edit connected world");
         check(!LiveJoystickEditGate.allows(true, true, true, true, true, false, true),
-            "Network or LAN world denied");
+            "Incomplete world denied");
         check(!LiveJoystickEditGate.allows(true, true, false, true, true, true, false),
             "Focused gameplay denies live edit");
         check(LiveJoystickEditGate.allows(true, true, false, true, true, true, true),
-            "Explicit grant permits suspended private-world edit");
+            "Explicit grant permits suspended connected-world edit");
+        check(!LiveJoystickEditGate.allows(true, true, false, true, false, true, true),
+            "Missing connection denied even with world flag");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

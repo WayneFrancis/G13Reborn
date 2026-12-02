@@ -43,7 +43,6 @@ public final class CompanionMod {
 
     private void clientPreTick(ClientTickEvent.Pre event) {
         Minecraft client = Minecraft.getInstance();
-        if (client.level != null && !privateWorld(client)) joystickEditSession = null;
         inventoryTrial.preTick(client);
     }
     private void clientTick(ClientTickEvent.Post event) { inventoryTrial.postTick(Minecraft.getInstance()); }
@@ -56,7 +55,8 @@ public final class CompanionMod {
         stop();
         Minecraft client = Minecraft.getInstance();
         server = new LocalActionServer(() -> requestSnapshot(client), (session, body) -> requestRebind(client, session, body),
-            (session, body) -> requestJoystickSave(client, session, body));
+            (session, body) -> requestJoystickSave(client, session, body),
+            (session, body) -> requestJoystickActivation(client, session, body));
     }
 
     void stop() {
@@ -75,15 +75,14 @@ public final class CompanionMod {
             joystickEditSession = server();
     }
 
-    private static boolean privateWorld(Minecraft client) {
-        var integrated = client.getSingleplayerServer();
-        return client.level != null && integrated != null && !integrated.isPublished();
+    private static boolean connectedWorld(Minecraft client) {
+        return client.level != null && client.player != null && client.getConnection() != null;
     }
 
     private boolean joystickEditAllowed(Minecraft client) {
         return LiveJoystickEditGate.allows(server() != null, liveJoystickEditsEnabled(),
             editPermission(client).equals("enabled"), client.level != null, client.getConnection() != null,
-            privateWorld(client), !client.isWindowActive() || client.screen != null || client.isPaused())
+            connectedWorld(client), !client.isWindowActive() || client.screen != null || client.isPaused())
             && (!inventoryTrial.armed() || inventoryTrial.multi().armed());
     }
 
@@ -171,6 +170,20 @@ public final class CompanionMod {
         return future;
     }
 
+    private CompletableFuture<Integer> requestJoystickActivation(Minecraft client, LocalActionServer session, byte[] body) {
+        var future = new CompletableFuture<Integer>();
+        client.execute(() -> {
+            if (future.isDone()) return;
+            try {
+                if (server != session || !session.running() || !joystickEditAllowed(client)) {
+                    future.complete(403); return;
+                }
+                future.complete(LiveJoystickBindings.activate(client, inventoryTrial, body));
+            } catch (IOException | RuntimeException e) { future.completeExceptionally(e); }
+        });
+        return future;
+    }
+
     // Only called on the game thread. Reporting and enforcement use the same gate.
     private String editPermission(Minecraft client) {
         if (client.level != null || client.getConnection() != null) return "connected";
@@ -212,7 +225,10 @@ public final class CompanionMod {
         root.addProperty("joystickEditAllowed", joystickEditAllowed(client));
         root.addProperty("liveJoystickEdits", true);
         root.addProperty("liveJoystickEditsEnabled", liveJoystickEditsEnabled());
-        root.add("joystickDevices", (client.level == null && client.getConnection() == null) || privateWorld(client)
+        root.addProperty("joystickActivation", true);
+        root.addProperty("joystickTrialArmed", inventoryTrial.armed());
+        root.addProperty("joystickTrialStatus", display(inventoryTrial.status(), "Unknown", 1024));
+        root.add("joystickDevices", (client.level == null && client.getConnection() == null) || connectedWorld(client)
             ? LiveJoystickBindings.snapshot(client, inventoryTrial.multi()) : new JsonArray());
         JsonArray actions = new JsonArray();
         Set<String> ids = new HashSet<>();

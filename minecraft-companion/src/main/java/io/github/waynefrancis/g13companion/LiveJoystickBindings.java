@@ -49,6 +49,24 @@ final class LiveJoystickBindings {
         return result;
     }
 
+    static int activate(Minecraft mc, InventoryButtonTrial controller, byte[] body) throws IOException {
+        String command = new String(body, StandardCharsets.US_ASCII);
+        if (command.equals("disarm")) {
+            controller.cancel("Disarmed from G13Reborn.");
+            return 200;
+        }
+        if (!command.matches("arm\\n[0-9a-f]{64}\\n[0-9a-f]{64}")) return 400;
+        if (controller.armed()) return 409;
+        String[] fields = command.split("\\n");
+        for (Device d : devices(mc)) {
+            if (!d.store.fingerprint().equals(fields[1])) continue;
+            var plan = d.store.load();
+            if (plan.isEmpty() || !JoystickBindingStore.digest(d.store.encode(plan)).equals(fields[2])) return 409;
+            return controller.armSaved(mc, d.identity, plan) ? 200 : 409;
+        }
+        return 409;
+    }
+
     static int save(Minecraft mc, MultiClickTrial trial, byte[] body) throws IOException {
         if (body.length < 130 || body[64] != '\n' || body[129] != '\n') return 400;
         String id = new String(body, 0, 64, StandardCharsets.US_ASCII);

@@ -72,3 +72,8 @@ Install only 0.11.0. Select vJoy Device in diagnostics, Multiple assignments...,
 ## 0.12.0 held-state test
 
 Replace 0.11.0 with only 0.12.0. In Multiple assignments... set raw button 1 Inventory, 5 Jump, 32 Sneak. Modes show inventory/hold/hold. Arm and enter a disposable private singleplayer world. Hold/release jump and sneak separately and together; test Space/Shift independently and overlapping joystick input. Open/close vanilla inventory with button 1; gameplay held input suppressed in menus, on focus loss, and after disconnect. Release before resuming. Copy report after leaving world if any action fails; raw press counters separate detection from handling. New client-only isDown mixin is experimental; if startup fails, provide crash log and revert to 0.11.0.
+
+
+## 0.13.0 movement trial
+
+Install only 0.13.0. Repeat the five-button configuration from 0.12.0: 1 Inventory, 32 Drop item, 5 Jump, 6 Sneak, 7 Forward. Movement rows should show hold. Test hold/release, forward+sneak and forward+jump, keyboard overlap. Use a disposable item for drop tests. Back/left/right/sprint are now hold too. Copy report after leaving world if failure, including concrete mapping class, raw presses and held ticks. New ToggleKeyMapping mixin is version-pinned to NeoForge 21.1.266; revert to 0.12.0 and provide crash report if startup fails.

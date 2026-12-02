@@ -140,7 +140,7 @@ final class MultiClickScreen extends Screen {
         super.render(g, mx, my, partial);
         g.drawCenteredString(font, title, width / 2, 8, 0xffffff);
         line(g, device.name() + " | " + draft.size() + "/" + limit + " assigned | private world only", 24);
-        line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Jump/sneak hold; inventory toggle", height - 43);
+        line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Movement hold; inventory toggle", height - 43);
         line(g, message, height - 32);
     }
     @Override public void onClose() { minecraft.setScreen(parent); }

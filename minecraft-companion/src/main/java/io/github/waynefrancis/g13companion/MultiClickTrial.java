@@ -30,7 +30,10 @@ final class MultiClickTrial {
     private enum Kind { CLICK, HOLD, INVENTORY }
 
     private static Kind kind(Minecraft mc, KeyMapping mapping) {
-        if (mapping == mc.options.keyJump || mapping == mc.options.keyShift) return Kind.HOLD;
+        if (mapping == mc.options.keyUp || mapping == mc.options.keyDown ||
+            mapping == mc.options.keyLeft || mapping == mc.options.keyRight ||
+            mapping == mc.options.keyJump || mapping == mc.options.keyShift ||
+            mapping == mc.options.keySprint) return Kind.HOLD;
         if (mapping == mc.options.keyInventory) return Kind.INVENTORY;
         return Kind.CLICK;
     }
@@ -55,6 +58,7 @@ final class MultiClickTrial {
         for (Binding b : bindings)
             out.append("Button ").append(b.button).append(" | ").append(b.id)
                 .append(" | mode: ").append(b.kind)
+                .append(" | mapping class: ").append(b.mapping.getClass().getName())
                 .append(" | raw presses: ").append(b.rawPresses)
                 .append(" | held ticks: ").append(b.heldTicks)
                 .append(" | inventory closes: ").append(b.inventoryCloses)
@@ -174,7 +178,7 @@ final class MultiClickTrial {
                         continue;
                     }
                     if (b.kind == Kind.HOLD) {
-                        // Jump/sneak read isDown, not consumeClick. Merge only
+                        // Movement reads isDown, not consumeClick. Merge only
                         // during this tick, preserving the keyboard's native state.
                         if (b.holdGate.sample(gameplay && b.mapping.getKeyConflictContext().isActive(), down)) {
                             HeldInputOverlay.add(mc.level, b.mapping);

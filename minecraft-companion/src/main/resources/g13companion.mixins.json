@@ -4,7 +4,8 @@
   "package": "io.github.waynefrancis.g13companion.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "KeyMappingHeldMixin"
+    "KeyMappingHeldMixin",
+    "ToggleKeyMappingHeldMixin"
   ],
   "injectors": {
     "defaultRequire": 1

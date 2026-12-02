@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.waynefrancis.g13companion.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "KeyMappingHeldMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

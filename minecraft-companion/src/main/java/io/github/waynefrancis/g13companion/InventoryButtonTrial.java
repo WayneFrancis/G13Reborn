@@ -83,6 +83,7 @@ final class InventoryButtonTrial {
     }
 
     void cancel(String reason) {
+        HeldInputOverlay.clear();
         if (multiSelected) { multi.cancel(reason); return; }
         if (pendingClick != null) {
             if (pendingClick.clickCount > 0) pendingClick.clickCount--;

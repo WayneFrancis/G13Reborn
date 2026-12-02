@@ -4,23 +4,40 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import org.lwjgl.glfw.GLFW;
 import java.nio.ByteBuffer;
 import java.util.*;
 
 /** Multiple independent, targeted one-click bindings. Session only; explicit arm
- * for each private singleplayer world. No GUI dispatch, synthetic keys or held state. */
+ * for each private singleplayer world. Narrow vanilla held and inventory adapters. */
 final class MultiClickTrial {
     private static final class Binding {
         final int button;
         final String id;
         final KeyMapping mapping;
         final NeutralPressGate gate = new NeutralPressGate();
-        int cleared, skipped;
+        final NeutralPressGate rawGate = new NeutralPressGate();
+        final NeutralHoldGate holdGate = new NeutralHoldGate();
+        final Kind kind;
+        int cleared, skipped, rawPresses, heldTicks, inventoryCloses;
         String disabled;
-        Binding(int button, String id, KeyMapping mapping) {
-            this.button = button; this.id = id; this.mapping = mapping;
+        Binding(int button, String id, KeyMapping mapping, Kind kind) {
+            this.button = button; this.id = id; this.mapping = mapping; this.kind = kind;
         }
+    }
+
+    private enum Kind { CLICK, HOLD, INVENTORY }
+
+    private static Kind kind(Minecraft mc, KeyMapping mapping) {
+        if (mapping == mc.options.keyJump || mapping == mc.options.keyShift) return Kind.HOLD;
+        if (mapping == mc.options.keyInventory) return Kind.INVENTORY;
+        return Kind.CLICK;
+    }
+
+    static String modeLabel(Minecraft mc, String id) {
+        KeyMapping mapping = InventoryButtonTrial.findUnique(mc, id);
+        return mapping == null ? "missing" : kind(mc, mapping).name().toLowerCase(Locale.ROOT);
     }
 
     private JoystickObservation.Identity device, draftDevice;
@@ -37,6 +54,10 @@ final class MultiClickTrial {
         var out = new StringBuilder(status).append('\n');
         for (Binding b : bindings)
             out.append("Button ").append(b.button).append(" | ").append(b.id)
+                .append(" | mode: ").append(b.kind)
+                .append(" | raw presses: ").append(b.rawPresses)
+                .append(" | held ticks: ").append(b.heldTicks)
+                .append(" | inventory closes: ").append(b.inventoryCloses)
                 .append(" | queue cleared: ").append(b.cleared)
                 .append(" | skipped: ").append(b.skipped)
                 .append(b.disabled == null ? "" : " | disabled: " + b.disabled).append('\n');
@@ -64,7 +85,7 @@ final class MultiClickTrial {
                 KeyMapping mapping = InventoryButtonTrial.findUnique(mc, e.getValue());
                 if (!InventoryButtonTrial.supportedMapping(mapping))
                     throw new IllegalArgumentException("Missing, ambiguous or unsupported action: " + e.getValue());
-                next.add(new Binding(e.getKey(), e.getValue(), mapping));
+                next.add(new Binding(e.getKey(), e.getValue(), mapping, kind(mc, mapping)));
             }
             // All-or-nothing arm; no changes to the previous saved draft on failure.
             bindings.clear();
@@ -74,7 +95,7 @@ final class MultiClickTrial {
             draft = plan;
             world = null;
             previousScreen = null;
-            status = "Armed " + bindings.size() + " click bindings. Enter a private singleplayer world.";
+            status = "Armed " + bindings.size() + " bindings. Enter a private singleplayer world.";
             return true;
         } catch (RuntimeException e) {
             status = "Not armed: " + e.getMessage();
@@ -82,7 +103,10 @@ final class MultiClickTrial {
         }
     }
 
-    private void resetGates() { for (Binding b : bindings) b.gate.reset(); }
+    private void resetGates() {
+        HeldInputOverlay.clear();
+        for (Binding b : bindings) { b.gate.reset(); b.holdGate.reset(); }
+    }
 
     void cancel(String reason) {
         // Pending counters were zero when queued. At most one count per
@@ -98,6 +122,7 @@ final class MultiClickTrial {
     }
 
     void preTick(Minecraft mc) {
+        HeldInputOverlay.clear();
         if (!armed()) return;
         if (!pending.isEmpty()) { cancel("Multiple actions cancelled: previous tick incomplete."); return; }
         try {
@@ -132,32 +157,51 @@ final class MultiClickTrial {
                 previousScreen = mc.screen;
                 resetGates();
             }
-            boolean eligible = mc.player != null && mc.player.isAlive() &&
+            boolean vanillaInventory = mc.screen != null && mc.screen.getClass() == InventoryScreen.class;
+            boolean baseEligible = mc.player != null && mc.player.isAlive() &&
                 !mc.player.isSpectator() && !mc.player.isPassenger() &&
-                mc.player.containerMenu == mc.player.inventoryMenu && mc.screen == null &&
-                mc.isWindowActive() && !mc.isPaused();
-            if (!eligible) { resetGates(); return; }
-
+                mc.player.containerMenu == mc.player.inventoryMenu && mc.isWindowActive();
+            boolean gameplay = baseEligible && mc.screen == null && !mc.isPaused();
             for (Binding b : bindings) {
+                boolean down = held.get(b.button - 1);
+                if (b.rawGate.sample(true, down)) b.rawPresses++;
                 if (b.disabled != null) continue;
                 try {
                     if (InventoryButtonTrial.findUnique(mc, b.id) != b.mapping ||
                         !InventoryButtonTrial.supportedMapping(b.mapping)) {
                         b.disabled = "registered mapping changed";
-                        b.gate.reset();
+                        b.gate.reset(); b.holdGate.reset();
                         continue;
                     }
-                    if (!b.gate.sample(b.mapping.getKeyConflictContext().isActive(), held.get(b.button - 1)))
+                    if (b.kind == Kind.HOLD) {
+                        // Jump/sneak read isDown, not consumeClick. Merge only
+                        // during this tick, preserving the keyboard's native state.
+                        if (b.holdGate.sample(gameplay && b.mapping.getKeyConflictContext().isActive(), down)) {
+                            HeldInputOverlay.add(mc.level, b.mapping);
+                            b.heldTicks++;
+                        }
                         continue;
+                    }
+                    boolean closingInventory = b.kind == Kind.INVENTORY && baseEligible && vanillaInventory;
+                    boolean eligible = closingInventory || (gameplay && b.mapping.getKeyConflictContext().isActive());
+                    if (!b.gate.sample(eligible, down)) continue;
+                    if (closingInventory) {
+                        mc.screen.onClose();
+                        if (mc.screen == null) b.inventoryCloses++;
+                        else b.disabled = "inventory close refused";
+                        resetGates();
+                        // Do not dispatch any other button in this screen-transition tick.
+                        break;
+                    }
                     if (b.mapping.clickCount != 0 || b.mapping.isDown()) {
                         b.skipped++; continue;
                     }
-                    // Multiple independent edges may queue in the same tick.
-                    // Never repeat a held button or enqueue a delayed click.
                     b.mapping.clickCount++;
                     pending.add(b);
                 } catch (RuntimeException e) {
                     b.disabled = "mapping query failed: " + e.getClass().getSimpleName();
+                    b.holdGate.reset();
+                    HeldInputOverlay.clear();
                 }
             }
         } catch (RuntimeException e) {
@@ -166,6 +210,7 @@ final class MultiClickTrial {
     }
 
     void postTick(Minecraft mc) {
+        HeldInputOverlay.clear();
         if (!armed()) return;
         for (Binding b : pending) {
             if (b.mapping.clickCount == 0) b.cleared++;
@@ -176,13 +221,14 @@ final class MultiClickTrial {
             }
         }
         pending.clear();
-        int enabled = 0, cleared = 0;
+        int enabled = 0, cleared = 0, holdTicks = 0;
         for (Binding b : bindings) {
             if (b.disabled == null) enabled++;
             cleared += b.cleared;
+            holdTicks += b.heldTicks;
         }
         status = "Multiple actions: " + enabled + "/" + bindings.size() + " enabled; " +
-            cleared + " clicks cleared (effects not verified).";
+            cleared + " clicks cleared; " + holdTicks + " held ticks (effects not verified).";
         if (enabled == 0) cancel("Multiple actions stopped: all bindings disabled. Copy report.");
     }
 }

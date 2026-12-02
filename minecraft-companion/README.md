@@ -67,3 +67,8 @@ Install only 0.10.0. Select vJoy, Configure action trial..., capture button 32, 
 ## 0.11.0 multiple assignments
 
 Install only 0.11.0. Select vJoy Device in diagnostics, Multiple assignments..., select or capture a raw button, choose its registered action, repeat for other buttons, and arm the local trial. Test several harmless click actions in a disposable private singleplayer world, including concurrent presses, keyboard coexistence and menu suppression. Use J to close JourneyMap. Copy report after leaving the world for per-binding queue-cleared/skipped/disabled counts. Last armed plan available in memory for same device; no disk persistence, held controls, multiplayer, or desktop integration. Unconsumed clicks disable only affected bindings.
+
+
+## 0.12.0 held-state test
+
+Replace 0.11.0 with only 0.12.0. In Multiple assignments... set raw button 1 Inventory, 5 Jump, 32 Sneak. Modes show inventory/hold/hold. Arm and enter a disposable private singleplayer world. Hold/release jump and sneak separately and together; test Space/Shift independently and overlapping joystick input. Open/close vanilla inventory with button 1; gameplay held input suppressed in menus, on focus loss, and after disconnect. Release before resuming. Copy report after leaving world if any action fails; raw press counters separate detection from handling. New client-only isDown mixin is experimental; if startup fails, provide crash log and revert to 0.11.0.

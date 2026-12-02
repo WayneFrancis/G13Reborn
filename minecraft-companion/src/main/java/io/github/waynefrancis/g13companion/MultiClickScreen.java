@@ -23,7 +23,7 @@ final class MultiClickScreen extends Screen {
     private String message = "";
 
     MultiClickScreen(Screen parent, InventoryButtonTrial controller, JoystickObservation.Identity device) {
-        super(Component.literal("Multiple joystick click assignments"));
+        super(Component.literal("Multiple joystick assignments"));
         this.parent = parent;
         this.controller = controller;
         this.device = device;
@@ -89,7 +89,7 @@ final class MultiClickScreen extends Screen {
             row.visible = row.active = button <= limit;
             String id = draft.get(button);
             String label = (button == selected ? "> " : "") + "Button " + button + " | " +
-                (id == null ? "(unassigned)" : I18n.get(id) + " | " + id);
+                (id == null ? "(unassigned)" : I18n.get(id) + " [" + MultiClickTrial.modeLabel(minecraft, id) + "] | " + id);
             row.setMessage(Component.literal(font.plainSubstrByWidth(label, Math.max(1, width - 38))));
         }
         previous.active = page > 0;
@@ -140,7 +140,7 @@ final class MultiClickScreen extends Screen {
         super.render(g, mx, my, partial);
         g.drawCenteredString(font, title, width / 2, 8, 0xffffff);
         line(g, device.name() + " | " + draft.size() + "/" + limit + " assigned | private world only", 24);
-        line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Click-only; no GUI dispatch", height - 43);
+        line(g, "Selected button " + selected + " | Page " + (page + 1) + " | Jump/sneak hold; inventory toggle", height - 43);
         line(g, message, height - 32);
     }
     @Override public void onClose() { minecraft.setScreen(parent); }

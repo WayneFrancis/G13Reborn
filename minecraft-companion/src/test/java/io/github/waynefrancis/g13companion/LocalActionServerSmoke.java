@@ -77,6 +77,18 @@ public final class LocalActionServerSmoke {
         check(gateA.sample(true, true) && gateB.sample(true, true) &&
             !gateA.sample(true, true) && !gateB.sample(true, true),
             "Independent simultaneous rising edges do not repeat");
+        var holdGate = new NeutralHoldGate();
+        check(!holdGate.sample(true, true), "Held input at arm is suppressed");
+        check(!holdGate.sample(true, false) && holdGate.sample(true, true) &&
+            holdGate.sample(true, true), "Held input stays active across ticks");
+        check(!holdGate.sample(true, false), "Release clears held input");
+        holdGate.sample(true, true);
+        check(!holdGate.sample(false, true) && !holdGate.sample(true, true),
+            "Context loss requires fresh release");
+        holdGate.sample(true, false);
+        check(holdGate.sample(true, true), "Held input resumes after new neutral");
+        holdGate.reset();
+        check(!holdGate.sample(true, true), "Reset suppresses held input");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

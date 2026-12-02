@@ -878,3 +878,7 @@ User confirms in-world editing, multiplayer and desktop arm/disarm work. Stop G1
 ### Companion 0.19.0 — Iron Jetpacks compatibility
 
 Known Ascend/Descend default to Hold in Auto; explicit modes unchanged. Their dedicated keyboard mappings may remain unbound: virtual held ticks temporarily satisfy the bound-key check without saving a keyboard key. The optional Iron Jetpacks adapter uses the mod's existing input handler for its five registered toggle/throttle Click actions only. No generic synthetic keyboard event, direct packets or global keyboard changes. Unsupported mod versions fail visibly in diagnostics; unknown event-driven mods are not covered. Requires equipped jetpack; arm saved bindings as before. Runtime verification pending. Existing desktop build remains compatible.
+
+### Main G13 workspace — saved Minecraft action names and activation
+
+After pairing, the read-only Minecraft action (saved) column displays the last-read unique vJoy plan's registered action name and selected mode for each physical mapping. Refresh Minecraft updates the snapshot; no background polling. Names follow profile/layer/route edits without persisting duplicate labels. Arm saved bindings and Disarm are now also available in the main workspace, including while forwarding. Explicit confirmation and live authorization/revision checks remain; state is verified after acknowledgement. Unknown/unavailable snapshots are not presented as current. Companion 0.19.0 unchanged.

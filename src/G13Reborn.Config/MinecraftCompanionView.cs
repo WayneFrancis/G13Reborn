@@ -3,6 +3,25 @@ namespace G13Reborn.Config;
 /// <summary>Pure view and key-ID helpers; independent of WinForms and device state.</summary>
 internal static class MinecraftCompanionView
 {
+    internal static CompanionJoystickDevice? UniqueVJoy(CompanionSnapshot? snapshot)
+    {
+        var devices = snapshot?.JoystickDevices?.Where(d => d.Name == "vJoy Device").ToArray();
+        return devices?.Length == 1 ? devices[0] : null;
+    }
+
+    internal static string SavedJoystickLabel(CompanionSnapshot? snapshot, string kind, string parameter)
+    {
+        if (kind != "VJoyButton") return "";
+        if (!int.TryParse(parameter, out int button) || button < 1 || button > 32) return "Invalid vJoy button";
+        if (snapshot == null) return "Not read";
+        var file = UniqueVJoy(snapshot)?.File;
+        if (file == null) return "vJoy unavailable";
+        if (button > file.Limit) return "Outside device range";
+        if (!file.Assignments.TryGetValue(button, out var binding)) return "Unassigned";
+        var action = snapshot.Actions.FirstOrDefault(a => a.Id == binding.Id);
+        return (action?.Description ?? binding.Id + " (not registered)") + " [" + binding.Mode + "]";
+    }
+
     internal static string ColumnValue(CompanionAction action, int column) => column switch
     {
         0 => action.Description, 1 => action.Category, 2 => action.Input,

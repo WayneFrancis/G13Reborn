@@ -92,6 +92,11 @@ public sealed class MainForm : Form
     private bool _stoppingForwarding;
     private AssignmentReferenceWindow? _assignmentReference;
     private readonly MinecraftCompanionSession _minecraftSession = new();
+    private readonly Button _minecraftRefresh = new() { Text = "Refresh Minecraft", AutoSize = true };
+    private readonly Button _minecraftArm = new() { Text = "Arm saved bindings", AutoSize = true };
+    private readonly Button _minecraftDisarm = new() { Text = "Disarm", AutoSize = true };
+    private readonly Label _minecraftState = new() { AutoSize = true, Text = "Minecraft: not read" };
+    private bool _minecraftBusy;
     private readonly Button _hideToTray = new() { Text = "Hide to tray...", Width = 174, Height = 30 };
     private NotifyIcon? _trayIcon;
     private ContextMenuStrip? _trayMenu;
@@ -166,7 +171,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 7,
+            RowCount = 8,
             Padding = new Padding(12)
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -174,6 +179,7 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
         _g13Workspace = root;
@@ -225,6 +231,12 @@ public sealed class MainForm : Form
             TextLabel("M keys select a layer when forwarding; active G-keys are released on switch.")
         });
         root.Controls.Add(layersBar, 0, 4);
+        var minecraftBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+        minecraftBar.Controls.AddRange(new Control[] { _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftState });
+        root.Controls.Add(minecraftBar, 0, 5);
+        _minecraftRefresh.Click += async (_, _) => await RefreshMinecraftAsync();
+        _minecraftArm.Click += async (_, _) => await ActivateMinecraftAsync(true);
+        _minecraftDisarm.Click += async (_, _) => await ActivateMinecraftAsync(false);
 
         _grid.Dock = DockStyle.Fill;
         _grid.AllowUserToAddRows = false;
@@ -256,6 +268,11 @@ public sealed class MainForm : Form
             Name = "Parameter", HeaderText = "Key chord / vJoy # / Macro",
             FillWeight = 72
         });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Minecraft", HeaderText = "Minecraft action (saved)",
+            ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, FillWeight = 105
+        });
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
             if (_grid.IsCurrentCellDirty)
@@ -277,7 +294,7 @@ public sealed class MainForm : Form
             e.ThrowException = false;
             _status.Text = "Invalid cell value: " + e.Exception?.Message;
         };
-        root.Controls.Add(_grid, 0, 5);
+        root.Controls.Add(_grid, 0, 6);
 
         var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
         bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
@@ -286,7 +303,7 @@ public sealed class MainForm : Form
         _activity.Dock = DockStyle.Fill;
         bottom.Controls.Add(_status, 0, 0);
         bottom.Controls.Add(_activity, 0, 1);
-        root.Controls.Add(bottom, 0, 6);
+        root.Controls.Add(bottom, 0, 7);
 
         _profiles.SelectionChangeCommitted += (_, _) => ProfileSelected();
         _addProfile.Click += (_, _) => CloneProfile();
@@ -436,9 +453,10 @@ public sealed class MainForm : Form
         var companion = new Button { Text = "Minecraft companion...", Width = 174, Height = 30 };
         companion.Click += (_, _) =>
         {
-            if (_startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
+            if (_minecraftBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
             using var dialog = new MinecraftCompanionDialog(_minecraftSession);
             dialog.ShowDialog(this);
+            RenderMinecraftState();
         };
         sidebar.Controls.Add(companion);
         sidebar.Controls.Add(_lgsWarning);
@@ -637,6 +655,7 @@ public sealed class MainForm : Form
             row.DefaultCellStyle.BackColor = selector
                 ? SystemColors.Control : _grid.DefaultCellStyle.BackColor;
         }
+        RenderMinecraftState();
     }
 
     /// <summary>
@@ -684,7 +703,8 @@ public sealed class MainForm : Form
 
     private void MappingCellChanged(DataGridViewCellEventArgs e)
     {
-        if (_loading || e.RowIndex < 0) return;
+        if (_loading || e.RowIndex < 0 ||
+            e.ColumnIndex == _grid.Columns["Minecraft"]?.Index) return;
         if (e.ColumnIndex == (_grid.Columns["Kind"]?.Index ??
             throw new InvalidOperationException(
                 "The mapping grid is missing its Kind column.")))
@@ -711,6 +731,7 @@ public sealed class MainForm : Form
                     _status.Text = "No macros defined. Use Edit macros to create one.";
             }
         }
+        RenderMinecraftRow(_grid.Rows[e.RowIndex]);
         MarkDirty();
     }
 
@@ -721,9 +742,112 @@ public sealed class MainForm : Form
         _status.Text = $"Profile '{_currentName}' has unsaved changes.";
     }
 
+    private bool MinecraftPaired => _minecraftSession.Token.Length == 64 &&
+        _minecraftSession.Token.All(Uri.IsHexDigit);
+
+    private void RenderMinecraftRow(DataGridViewRow row)
+    {
+        bool selector = _enableLayers.Checked && row.Tag is int bit &&
+            G13MappingLayers.SelectorBits.Contains(bit);
+        var cell = row.Cells["Minecraft"];
+        cell.Value = MinecraftCompanionView.SavedJoystickLabel(_minecraftSession.Snapshot,
+            selector ? "" : row.Cells["Kind"].Value?.ToString() ?? "",
+            row.Cells["Parameter"].Value?.ToString() ?? "");
+        cell.ToolTipText = "Last read Minecraft saved vJoy assignment; not proof of active input. Refresh Minecraft to update.";
+        cell.ReadOnly = true;
+    }
+
+    private void RenderMinecraftState()
+    {
+        foreach (DataGridViewRow row in _grid.Rows) RenderMinecraftRow(row);
+        var snapshot = _minecraftSession.Snapshot;
+        var device = MinecraftCompanionView.UniqueVJoy(snapshot);
+        _minecraftState.Text = _minecraftBusy ? "Minecraft: reading / updating..." :
+            snapshot == null ? "Minecraft: not read" :
+            device?.File == null ? "Minecraft: vJoy unavailable (last read)" :
+            device.ActiveRevision.Length != 0 ?
+                (device.ActiveRevision == device.Revision ? "Minecraft: armed (last read)" :
+                    "Minecraft: active differs from saved (last read)") :
+                snapshot.JoystickTrialArmed ? "Minecraft: another trial armed (last read)" :
+                    "Minecraft: disarmed (last read)";
+        UpdateMinecraftControls();
+    }
+
+    private void UpdateMinecraftControls()
+    {
+        bool ready = !_minecraftBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
+        var snapshot = _minecraftSession.Snapshot;
+        var device = MinecraftCompanionView.UniqueVJoy(snapshot);
+        _minecraftRefresh.Enabled = ready;
+        _minecraftAction.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
+        _minecraftArm.Enabled = ready && snapshot?.JoystickActivation == true &&
+            !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
+        _minecraftDisarm.Enabled = ready && snapshot?.JoystickActivation == true && snapshot.JoystickTrialArmed;
+    }
+
+    private async Task RefreshMinecraftAsync()
+    {
+        if (_minecraftBusy || !MinecraftPaired) return;
+        _minecraftBusy = true; RenderMinecraftState();
+        try
+        {
+            _minecraftSession.Snapshot = await MinecraftCompanionClient.ReadActionsAsync(
+                _minecraftSession.Port, _minecraftSession.Token);
+        }
+        catch (Exception e)
+        {
+            _minecraftSession.Snapshot = null;
+            _status.Text = "Minecraft refresh failed: " + e.Message;
+        }
+        finally { _minecraftBusy = false; RenderMinecraftState(); }
+    }
+
+    private async Task ActivateMinecraftAsync(bool arm)
+    {
+        if (_minecraftBusy || !MinecraftPaired) return;
+        var original = _minecraftSession.Snapshot;
+        var selected = MinecraftCompanionView.UniqueVJoy(original);
+        if (original?.JoystickActivation != true ||
+            (arm && (selected?.File == null || original.JoystickTrialArmed))) return;
+        if (MessageBox.Show(this, arm ? "Arm saved vJoy bindings? Release all buttons before returning to gameplay. Follow server input rules." :
+            "Disarm the active joystick bindings? Saved assignments are retained.",
+            "Minecraft activation", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        _minecraftBusy = true; RenderMinecraftState();
+        try
+        {
+            var fresh = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
+            if (!fresh.JoystickEditAllowed || !fresh.JoystickActivation)
+                throw new InvalidOperationException("Enable live joystick edits and switch focus away from Minecraft.");
+            CompanionJoystickDevice? target = null;
+            if (arm)
+            {
+                target = MinecraftCompanionView.UniqueVJoy(fresh);
+                if (target?.File == null || target.Id != selected!.Id ||
+                    target.Revision != selected.Revision || fresh.JoystickTrialArmed)
+                    throw new InvalidOperationException("Device, saved plan or arm state changed. Refresh and review.");
+            }
+            await MinecraftCompanionClient.ActivateJoystickAsync(_minecraftSession.Port, _minecraftSession.Token, target);
+            var verified = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
+            if (arm ? !verified.JoystickTrialArmed ||
+                verified.JoystickDevices?.Any(d => d.Id == target!.Id && d.ActiveRevision == target.Revision) != true :
+                verified.JoystickTrialArmed)
+                throw new InvalidDataException("Activation acknowledged but not verified. Refresh before retrying.");
+            _minecraftSession.Snapshot = verified;
+            _status.Text = arm ? "Minecraft armed and verified. Release buttons before playing." :
+                "Minecraft disarmed and verified. Saved bindings retained.";
+        }
+        catch (Exception e)
+        {
+            _minecraftSession.Snapshot = null;
+            _status.Text = "Minecraft activation not verified: " + e.Message;
+        }
+        finally { _minecraftBusy = false; RenderMinecraftState(); }
+    }
+
     private void AssignMinecraftAction()
     {
-        if (_running || _startingForwarding || _stoppingForwarding) return;
+        if (_minecraftBusy || _running || _startingForwarding || _stoppingForwarding) return;
         if (_grid.CurrentRow?.Tag is not int bit) return;
         if (_enableLayers.Checked && G13MappingLayers.SelectorBits.Contains(bit))
         {
@@ -754,7 +878,9 @@ public sealed class MainForm : Form
         string control = G13ButtonMappings.PhysicalButtons.First(x => x.Bit == bit).Name;
         using var dialog = new MinecraftPhysicalAssignmentDialog(_minecraftSession,
             $"{_currentName} / M{layer} / {control}", $"{old.Kind} {old.Parameter}", preferred, reserved);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultButton is not int button) return;
+        var result = dialog.ShowDialog(this);
+        RenderMinecraftState();
+        if (result != DialogResult.OK || dialog.ResultButton is not int button) return;
         _pendingLayerMaps[layer][bit] = new ButtonAction { Kind = MappingKind.VJoyButton,
             Parameter = button.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         LoadLayerGrid();
@@ -1893,6 +2019,8 @@ public sealed class MainForm : Form
         _editLayer.Enabled = editable && _enableLayers.Checked;
         _enableLayers.Enabled = editable;
         _grid.ReadOnly = !editable;
+        _grid.Columns["Minecraft"]!.ReadOnly = true;
+        UpdateMinecraftControls();
         _forwardingButton.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
             _running ? "Stop / release" : "Start forwarding";
         _vJoyDiagnostics.Enabled = editable;
@@ -1904,7 +2032,7 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (_startingForwarding || _stoppingForwarding)
+        if (_minecraftBusy || _startingForwarding || _stoppingForwarding)
         {
             e.Cancel = true;
             return;

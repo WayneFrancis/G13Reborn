@@ -103,7 +103,7 @@ internal sealed class MinecraftPhysicalAssignmentDialog : Form
                 (_snapshot.JoystickEditAllowed ? "Live editing allowed." : "Enable live joystick edits before adding an action.");
             Filter();
         }
-        catch (Exception e) { _status.Text = "Read failed: " + e.Message; }
+        catch (Exception e) { _session.Snapshot = null; _status.Text = "Read failed: " + e.Message; }
         finally { _busy = false; UpdateControls(); }
     }
 
@@ -153,6 +153,7 @@ internal sealed class MinecraftPhysicalAssignmentDialog : Form
         }
         catch (Exception e)
         {
+            _session.Snapshot = null;
             _status.Text = (sent ? "Minecraft save may have occurred; G13 profile unchanged. Reload before retrying. " :
                 "No G13 profile change. ") + e.Message;
         }

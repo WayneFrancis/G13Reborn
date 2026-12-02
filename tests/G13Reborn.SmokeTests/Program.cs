@@ -2491,3 +2491,15 @@ var physicalProfiles = new[] { MappingProfile.CreateDefault("A"), MappingProfile
 Check(MinecraftPhysicalAssignment.Reserved(physicalProfiles, "A", 1, 0).Contains(1) &&
     !MinecraftPhysicalAssignment.Reserved(physicalProfiles.Take(1), "A", 1, 0).Contains(1),
     "Other profiles reserve routes; selected physical mapping excluded");
+
+var labelDevice = new CompanionJoystickDevice("fixture", "vJoy Device", "unused", "revision", physicalFile, null);
+var labelSnapshot = new CompanionSnapshot("1.21.1", "21.1.266", "0.19.0",
+    new[] { new CompanionAction("key.inventory", "Open/Close Inventory", "Inventory", "", "", "in_game", false) },
+    JoystickDevices: new[] { labelDevice });
+Check(MinecraftCompanionView.SavedJoystickLabel(labelSnapshot, "VJoyButton", "1") == "Open/Close Inventory [Auto]" &&
+    MinecraftCompanionView.SavedJoystickLabel(labelSnapshot, "VJoyButton", "2") == "Unassigned" &&
+    MinecraftCompanionView.SavedJoystickLabel(null, "VJoyButton", "1") == "Not read" &&
+    MinecraftCompanionView.SavedJoystickLabel(labelSnapshot, "Keyboard", "1") == "" &&
+    MinecraftCompanionView.SavedJoystickLabel(labelSnapshot with { JoystickDevices = new[] { labelDevice, labelDevice } },
+        "VJoyButton", "1") == "vJoy unavailable",
+    "Mapping labels reflect unique saved vJoy plan without guessing on unavailable devices");

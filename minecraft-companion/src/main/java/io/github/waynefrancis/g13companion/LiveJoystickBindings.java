@@ -1,0 +1,75 @@
+package io.github.waynefrancis.g13companion;
+
+import com.google.gson.*;
+import net.minecraft.client.Minecraft;
+import org.lwjgl.glfw.GLFW;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+final class LiveJoystickBindings {
+    private record Device(JoystickObservation.Identity identity, JoystickBindingStore store) {}
+    private static List<Device> devices(Minecraft mc) {
+        var result = new ArrayList<Device>();
+        for (int slot = GLFW.GLFW_JOYSTICK_1; slot <= GLFW.GLFW_JOYSTICK_LAST; slot++) {
+            if (!GLFW.glfwJoystickPresent(slot)) continue;
+            String name = GLFW.glfwGetJoystickName(slot), guid = GLFW.glfwGetJoystickGUID(slot);
+            var buttons = GLFW.glfwGetJoystickButtons(slot);
+            int count = buttons == null ? 0 : buttons.remaining();
+            var axes = GLFW.glfwGetJoystickAxes(slot);
+            int axisCount = axes == null ? 0 : axes.remaining();
+            var hats = GLFW.glfwGetJoystickHats(slot);
+            int hatCount = hats == null ? 0 : hats.remaining();
+            if (name == null || guid == null || count == 0 || !GLFW.glfwJoystickPresent(slot)) continue;
+            var id = new JoystickObservation.Identity(slot, name, guid, count, axisCount, hatCount);
+            if (InventoryButtonTrial.uniqueSlot(id) != slot) continue;
+            try { result.add(new Device(id, new JoystickBindingStore(mc.gameDirectory.toPath(), id))); }
+            catch (IllegalArgumentException ignored) {}
+        }
+        return result;
+    }
+
+    static JsonArray snapshot(Minecraft mc) {
+        var result = new JsonArray();
+        for (Device d : devices(mc)) {
+            var row = new JsonObject();
+            row.addProperty("id", d.store.fingerprint());
+            row.addProperty("name", d.identity.name());
+            row.addProperty("path", d.store.path().toAbsolutePath().toString());
+            try {
+                byte[] bytes = d.store.encode(d.store.load());
+                row.addProperty("revision", JoystickBindingStore.digest(bytes));
+                row.addProperty("content", Base64.getEncoder().encodeToString(bytes));
+            } catch (IOException | RuntimeException e) {
+                row.addProperty("error", "Saved bindings unreadable; original retained.");
+            }
+            result.add(row);
+        }
+        return result;
+    }
+
+    static int save(Minecraft mc, byte[] body) throws IOException {
+        if (body.length < 130 || body[64] != '\n' || body[129] != '\n') return 400;
+        String id = new String(body, 0, 64, StandardCharsets.US_ASCII);
+        String revision = new String(body, 65, 64, StandardCharsets.US_ASCII);
+        if (!id.matches("[0-9a-f]{64}") || !revision.matches("[0-9a-f]{64}")) return 400;
+        Device selected = null;
+        for (Device d : devices(mc)) if (d.store.fingerprint().equals(id)) {
+            if (selected != null) return 409;
+            selected = d;
+        }
+        if (selected == null) return 409;
+        var store = selected.store;
+        var existing = store.load();
+        if (!JoystickBindingStore.digest(store.encode(existing)).equals(revision)) return 409;
+        NavigableMap<Integer, ClickAssignmentPlan.Assignment> proposed;
+        try { proposed = store.decode(Arrays.copyOfRange(body, 130, body.length)); }
+        catch (IOException | IllegalArgumentException e) { return 400; }
+        for (var entry : proposed.entrySet()) {
+            if (Objects.equals(existing.get(entry.getKey()), entry.getValue())) continue;
+            if (!InventoryButtonTrial.supportedMapping(InventoryButtonTrial.findUnique(mc, entry.getValue().id()))) return 409;
+        }
+        store.save(proposed);
+        return 200;
+    }
+}

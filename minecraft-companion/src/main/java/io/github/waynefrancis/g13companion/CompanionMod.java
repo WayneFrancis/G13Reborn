@@ -50,7 +50,8 @@ public final class CompanionMod {
     void start() throws IOException {
         stop();
         Minecraft client = Minecraft.getInstance();
-        server = new LocalActionServer(() -> requestSnapshot(client), (session, body) -> requestRebind(client, session, body));
+        server = new LocalActionServer(() -> requestSnapshot(client), (session, body) -> requestRebind(client, session, body),
+            (session, body) -> requestJoystickSave(client, session, body));
     }
 
     void stop() {
@@ -127,6 +128,19 @@ public final class CompanionMod {
         return future;
     }
 
+    private CompletableFuture<Integer> requestJoystickSave(Minecraft client, LocalActionServer session, byte[] body) {
+        var future = new CompletableFuture<Integer>();
+        client.execute(() -> {
+            if (future.isDone()) return;
+            try {
+                if (server != session || !session.running() || !editPermission(client).equals("enabled") ||
+                    inventoryTrial.armed()) { future.complete(403); return; }
+                future.complete(LiveJoystickBindings.save(client, body));
+            } catch (IOException | RuntimeException e) { future.completeExceptionally(e); }
+        });
+        return future;
+    }
+
     // Only called on the game thread. Reporting and enforcement use the same gate.
     private String editPermission(Minecraft client) {
         if (client.level != null || client.getConnection() != null) return "connected";
@@ -164,6 +178,9 @@ public final class CompanionMod {
         root.addProperty("companionVersion", field(version, 100, false));
         root.addProperty("editPermission", editPermission(client));
         root.addProperty("sharedConflictConfirmation", true);
+        root.addProperty("joystickBindingEdits", true);
+        root.addProperty("joystickEditAllowed", editPermission(client).equals("enabled") && !inventoryTrial.armed());
+        root.add("joystickDevices", client.screen instanceof PairingScreen ? LiveJoystickBindings.snapshot(client) : new JsonArray());
         JsonArray actions = new JsonArray();
         Set<String> ids = new HashSet<>();
         for (KeyMapping mapping : mappings) {

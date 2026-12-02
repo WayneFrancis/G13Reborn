@@ -13,7 +13,8 @@ final class JoystickBindingStore {
     private static final String V1 = "g13reborn-joystick-bindings-v1";
     private static final String V2 = "g13reborn-joystick-bindings-v2";
     private static final int MAX_BYTES = 64 * 1024;
-    private final Path file;
+    private final Path file, legacyFile;
+    private final String fingerprint;
     private final String identity;
     private final int buttons;
 
@@ -26,11 +27,13 @@ final class JoystickBindingStore {
         // Slot is temporary. Name/GUID/layout describe a model, not a serial.
         identity = "device\t" + name + "\t" + guid + "\t" + buttons + "\t" +
             device.axes() + "\t" + device.hats();
-        try {
-            String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(identity.getBytes(StandardCharsets.UTF_8)));
-            file = gameDirectory.resolve("config").resolve("g13reborn-joystick-bindings").resolve(hash + ".txt");
-        } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+        fingerprint = digest(identity.getBytes(StandardCharsets.UTF_8));
+        String slug = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        if (slug.isEmpty()) slug = "joystick";
+        if (slug.length() > 40) slug = slug.substring(0, 40);
+        Path directory = gameDirectory.resolve("config").resolve("g13reborn-joystick-bindings");
+        file = directory.resolve(slug + "-" + fingerprint.substring(0, 12) + ".txt");
+        legacyFile = directory.resolve(fingerprint + ".txt");
     }
 
     private static String field(String s) {
@@ -41,11 +44,21 @@ final class JoystickBindingStore {
     }
 
     Path path() { return file; }
+    String fingerprint() { return fingerprint; }
+    static String digest(byte[] bytes) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+    private Path source() { return Files.notExists(file) ? legacyFile : file; }
 
     NavigableMap<Integer, ClickAssignmentPlan.Assignment> load() throws IOException {
         byte[] bytes;
-        try (var in = Files.newInputStream(file)) { bytes = in.readNBytes(MAX_BYTES + 1); }
+        try (var in = Files.newInputStream(source())) { bytes = in.readNBytes(MAX_BYTES + 1); }
         catch (NoSuchFileException e) { return new TreeMap<>(); }
+        return decode(bytes);
+    }
+
+    NavigableMap<Integer, ClickAssignmentPlan.Assignment> decode(byte[] bytes) throws IOException {
         if (bytes.length > MAX_BYTES) throw new IOException("Binding file exceeds size limit.");
         String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         // Accept Windows line endings and an optional UTF-8 BOM.
@@ -75,10 +88,8 @@ final class JoystickBindingStore {
         return bindings.isEmpty() ? new TreeMap<>() : ClickAssignmentPlan.validateAssignments(bindings, buttons);
     }
 
-    void save(Map<Integer, ClickAssignmentPlan.Assignment> bindings) throws IOException {
+    byte[] encode(Map<Integer, ClickAssignmentPlan.Assignment> bindings) throws IOException {
         var plan = validate(bindings);
-        // Never silently replace a corrupt or foreign-format file.
-        load();
         // Keep the original v1 format for Auto-only plans, including empty plans.
         // Explicit overrides use v2. The device fingerprint and path never change.
         boolean legacy = plan.values().stream().allMatch(a -> a.mode() == ClickAssignmentPlan.Mode.AUTO);
@@ -90,12 +101,26 @@ final class JoystickBindingStore {
         }
         byte[] bytes = out.toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Binding file exceeds size limit.");
+        return bytes;
+    }
+
+    void save(Map<Integer, ClickAssignmentPlan.Assignment> bindings) throws IOException {
+        byte[] bytes = encode(bindings);
+        var original = load();
+        Path source = source();
+        if (source.equals(file) && Arrays.equals(encode(original), bytes)) return;
         Files.createDirectories(file.getParent());
         Path temp = Files.createTempFile(file.getParent(), ".bindings-", ".tmp");
         try {
             Files.write(temp, bytes);
-            // Fail rather than falling back to an in-place partial overwrite.
+            if (!Files.notExists(source)) {
+                String stem = file.getFileName().toString().replaceFirst("\\.txt$", "");
+                String stamp = java.time.Instant.now().toString().replace(":", "-");
+                Files.copy(source, file.resolveSibling(stem + ".backup-" + stamp + "-" + UUID.randomUUID() + ".bak"));
+            }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            if (!load().equals(bindings)) throw new IOException("Saved binding reread did not match.");
+            if (source.equals(legacyFile)) Files.deleteIfExists(legacyFile);
         } finally { Files.deleteIfExists(temp); }
     }
 }

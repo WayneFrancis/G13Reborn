@@ -100,6 +100,16 @@ public final class LocalActionServerSmoke {
             var autoPlan = java.util.Map.of(1, ClickAssignmentPlan.Assignment.auto("key.inventory"),
                 32, ClickAssignmentPlan.Assignment.auto("key.drop"), 5, ClickAssignmentPlan.Assignment.auto("key.jump"));
             store.save(autoPlan);
+            var oldName = store.path().resolveSibling(store.fingerprint() + ".txt");
+            java.nio.file.Files.move(store.path(), oldName);
+            check(store.load().equals(autoPlan), "Hash-only legacy file still loads");
+            store.save(autoPlan);
+            check(java.nio.file.Files.exists(store.path()) && !java.nio.file.Files.exists(oldName) &&
+                store.path().getFileName().toString().startsWith("vjoy-device-"), "Legacy file migrates to readable name on save");
+            try (var backups = java.nio.file.Files.list(store.path().getParent())) {
+                check(backups.anyMatch(path -> path.getFileName().toString().startsWith("vjoy-device-") &&
+                    path.getFileName().toString().endsWith(".bak")), "Readable original backup retained");
+            }
             check(moved.path().equals(store.path()) && moved.load().equals(autoPlan),
                 "Binding roundtrip ignores temporary slot; v1 loads Auto");
             String legacyText = java.nio.file.Files.readString(store.path());

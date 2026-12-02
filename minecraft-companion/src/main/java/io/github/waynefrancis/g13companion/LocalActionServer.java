@@ -16,7 +16,7 @@ final class LocalActionServer implements AutoCloseable {
     private final ServerSocket listener;
     private final String token;
     private final Supplier<CompletableFuture<byte[]>> snapshot;
-    private final BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind;
+    private final BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind, joystickSave;
     private final ScheduledExecutorService deadlines;
     private final Thread worker;
     private volatile boolean closed;
@@ -28,8 +28,15 @@ final class LocalActionServer implements AutoCloseable {
 
     LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
                       BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind) throws IOException {
+        this(snapshot, rebind, null);
+    }
+
+    LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickSave) throws IOException {
         this.snapshot = Objects.requireNonNull(snapshot);
         this.rebind = rebind;
+        this.joystickSave = joystickSave;
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         token = HexFormat.of().formatHex(secret);
@@ -88,7 +95,8 @@ final class LocalActionServer implements AutoCloseable {
         byte[] header = readHeader(in);
         if (header == null) { respond(out, 400, "Bad Request", new byte[0]); return; }
         String[] lines = new String(header, StandardCharsets.US_ASCII).split("\r\n");
-        boolean edit = lines.length > 0 && lines[0].equals("POST /v1/rebind HTTP/1.1") && rebind != null;
+        boolean joystick = lines.length > 0 && lines[0].equals("POST /v1/joystick-bindings HTTP/1.1") && joystickSave != null;
+        boolean edit = joystick || (lines.length > 0 && lines[0].equals("POST /v1/rebind HTTP/1.1") && rebind != null);
         if (lines.length == 0 || (!edit && !lines[0].equals("GET /v1/actions HTTP/1.1"))) {
             respond(out, 404, "Not Found", new byte[0]); return;
         }
@@ -113,7 +121,7 @@ final class LocalActionServer implements AutoCloseable {
         }
         if (closed) return;
         if (edit) {
-            handleRebind(in, out, fields);
+            handleEdit(in, out, fields, joystick ? joystickSave : rebind, joystick ? 65792 : 4096);
             return;
         }
         CompletableFuture<byte[]> future = null;
@@ -129,19 +137,20 @@ final class LocalActionServer implements AutoCloseable {
         } finally { if (future != null) future.cancel(false); }
     }
 
-    private void handleRebind(InputStream in, OutputStream out, Map<String,String> fields) throws IOException {
+    private void handleEdit(InputStream in, OutputStream out, Map<String,String> fields,
+                            BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> handler, int max) throws IOException {
         String type = fields.getOrDefault("content-type", "");
         String length = fields.getOrDefault("content-length", "");
-        if (!type.equalsIgnoreCase("text/plain; charset=utf-8") || !length.matches("[1-9][0-9]{0,3}")) {
+        if (!type.equalsIgnoreCase("text/plain; charset=utf-8") || !length.matches("[1-9][0-9]{0,4}")) {
             respond(out, 400, "Bad Request", new byte[0]); return;
         }
         int count = Integer.parseInt(length);
-        if (count > 4096) { respond(out, 413, "Payload Too Large", new byte[0]); return; }
+        if (count > max) { respond(out, 413, "Payload Too Large", new byte[0]); return; }
         byte[] body = in.readNBytes(count);
         if (body.length != count || closed) return;
         CompletableFuture<Integer> future = null;
         try {
-            future = rebind.apply(this, body);
+            future = handler.apply(this, body);
             int code = future.get(2, TimeUnit.SECONDS);
             if (!closed) {
                 String reason = switch (code) {

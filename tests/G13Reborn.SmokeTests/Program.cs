@@ -2413,3 +2413,44 @@ cleanK8850.Bindings["1:1"] = "A";
 Check(legacyK8850.Bindings["1:1"] == "F13", "Clean profile has independent dictionaries");
 Check(new K8850Profile { Bindings = new() { ["4:1"] = "F13" } }.SupportedBindings().Length == 0,
     "Legacy-only profile has no uploadable assignments");
+
+
+// Cross-language persisted joystick assignment compatibility and stale write protection.
+var joystickTestRoot = Path.Combine(Path.GetTempPath(), "g13-joystick-" + Guid.NewGuid().ToString("N"));
+try
+{
+    var joystickDir = Path.Combine(joystickTestRoot, "config", "g13reborn-joystick-bindings");
+    Directory.CreateDirectory(joystickDir);
+    const string joystickHeader = "device\tvJoy Device\t0300000034120000adbe000000000000\t32\t9\t0";
+    string joystickName = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(joystickHeader))).ToLowerInvariant() + ".txt";
+    string joystickPath = Path.Combine(joystickDir, joystickName);
+    string joystickV1 = "g13reborn-joystick-bindings-v1\n" + joystickHeader + "\n1\tkey.inventory\n5\tkey.jump\n";
+    File.WriteAllText(joystickPath, joystickV1);
+    var joystickLoaded = MinecraftJoystickBindings.Load(joystickPath);
+    Check(joystickLoaded.Limit == 32 && joystickLoaded.Assignments[5].Mode == JoystickInputMode.Auto,
+        "Desktop reads original companion v1 Auto format");
+    var joystickDraft = joystickLoaded.Assignments.ToDictionary(x => x.Key, x => x.Value);
+    joystickDraft[5] = new JoystickAssignment("key.jump", JoystickInputMode.Hold);
+    joystickDraft[32] = new JoystickAssignment("key.drop", JoystickInputMode.Click);
+    int joystickGuards = 0;
+    string joystickBackup = MinecraftJoystickBindings.Save(joystickLoaded, joystickDraft, () => joystickGuards++);
+    Check(joystickGuards == 2 && File.ReadAllText(joystickBackup) == joystickV1 &&
+        MinecraftJoystickBindings.Load(joystickPath).Assignments.OrderBy(x => x.Key).SequenceEqual(joystickDraft.OrderBy(x => x.Key)),
+        "Desktop saves v2 modes and retains exact original backup");
+    bool joystickStale = false;
+    try { MinecraftJoystickBindings.Save(joystickLoaded, joystickDraft, () => { }); }
+    catch (InvalidDataException) { joystickStale = true; }
+    Check(joystickStale, "Stale joystick file rejected");
+    bool joystickGuard = false;
+    var joystickCurrent = MinecraftJoystickBindings.Load(joystickPath);
+    try { MinecraftJoystickBindings.Save(joystickCurrent, new Dictionary<int, JoystickAssignment>(), () => throw new InvalidOperationException()); }
+    catch (InvalidOperationException) { joystickGuard = true; }
+    Check(joystickGuard && File.ReadAllBytes(joystickPath).SequenceEqual(joystickCurrent.Original),
+        "Closed-game guard prevents save");
+    File.WriteAllText(joystickPath, "g13reborn-joystick-bindings-v2\n" + joystickHeader + "\n5\tkey.jump\tINVALID\n");
+    bool joystickInvalid = false;
+    try { MinecraftJoystickBindings.Load(joystickPath); } catch (InvalidDataException) { joystickInvalid = true; }
+    Check(joystickInvalid, "Unknown mode rejected");
+}
+finally { Directory.Delete(joystickTestRoot, recursive: true); }

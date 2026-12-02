@@ -8,6 +8,7 @@ internal sealed class MinecraftCompanionDialog : Form
         PlaceholderText = "64-character pairing token" };
     private readonly Button _read = new() { Text = "Read live actions", AutoSize = true };
     private readonly Button _edit = new() { Text = "Change selected binding...", AutoSize = true, Enabled = false };
+    private readonly Button _joystick = new() { Text = "Joystick assignments...", AutoSize = true, Enabled = false };
     private readonly TextBox _search = new() { Width = 220, PlaceholderText = "Filter text" };
     private readonly ComboBox _searchColumn = new() { Width = 125, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox _category = new() { Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -59,7 +60,7 @@ internal sealed class MinecraftCompanionDialog : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         bar.Controls.AddRange(new Control[] { new Label { Text = "Port", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _port, new Label { Text = "Token", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
-            _token, _read, _edit });
+            _token, _read, _edit, _joystick });
         root.Controls.Add(bar, 0, 1);
         _searchColumn.Items.AddRange(new object[] { "All columns", "Action", "Category", "Input", "Modifier", "Context", "Bound", "Action ID" });
         _searchColumn.SelectedIndex = 0;
@@ -82,6 +83,12 @@ internal sealed class MinecraftCompanionDialog : Form
         root.Controls.Add(_grid, 0, 6);
         _read.Click += async (_, _) => await ReadAsync();
         _edit.Click += async (_, _) => await EditAsync();
+        _joystick.Click += (_, _) =>
+        {
+            if (_pending != null || _snapshot == null) return;
+            using var dialog = new MinecraftJoystickBindingsDialog(_snapshot);
+            dialog.ShowDialog(this);
+        };
         _grid.MultiSelect = false;
         _grid.SelectionChanged += (_, _) =>
         {
@@ -128,7 +135,7 @@ internal sealed class MinecraftCompanionDialog : Form
         _rendering = true;
         try { _grid.Rows.Clear(); }
         finally { _rendering = false; }
-        _edit.Enabled = false;
+        _edit.Enabled = _joystick.Enabled = false;
         _status.Text = "No current snapshot. Read live actions to refresh.";
         _permission.Text = "Edit permission: not checked.";
         _permission.ForeColor = SystemColors.ControlText;
@@ -140,6 +147,9 @@ internal sealed class MinecraftCompanionDialog : Form
     private void UpdateEditState()
     {
         var action = SelectedAction();
+        _joystick.Enabled = _pending == null && _snapshot != null &&
+            Version.TryParse(_snapshot.CompanionVersion, out var joystickVersion) &&
+            joystickVersion >= new Version(0, 14, 0);
         _edit.Enabled = _pending == null && _snapshot != null &&
             Version.TryParse(_snapshot.CompanionVersion, out var version) && version >= new Version(0, 2, 0) &&
             action != null && action.Modifier.Length == 0 &&
@@ -337,6 +347,7 @@ internal sealed class MinecraftCompanionDialog : Form
 
     private void SetViewEnabled(bool enabled)
     {
+        if (!enabled) _joystick.Enabled = false;
         _grid.Enabled = _search.Enabled = _searchColumn.Enabled = _category.Enabled =
             _bound.Enabled = _clearFilters.Enabled = enabled;
     }

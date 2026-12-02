@@ -29,7 +29,7 @@ final class LiveJoystickBindings {
         return result;
     }
 
-    static JsonArray snapshot(Minecraft mc) {
+    static JsonArray snapshot(Minecraft mc, MultiClickTrial trial) {
         var result = new JsonArray();
         for (Device d : devices(mc)) {
             var row = new JsonObject();
@@ -40,6 +40,7 @@ final class LiveJoystickBindings {
                 byte[] bytes = d.store.encode(d.store.load());
                 row.addProperty("revision", JoystickBindingStore.digest(bytes));
                 row.addProperty("content", Base64.getEncoder().encodeToString(bytes));
+                row.addProperty("activeRevision", trial.activeRevision(d.identity));
             } catch (IOException | RuntimeException e) {
                 row.addProperty("error", "Saved bindings unreadable; original retained.");
             }
@@ -48,7 +49,7 @@ final class LiveJoystickBindings {
         return result;
     }
 
-    static int save(Minecraft mc, byte[] body) throws IOException {
+    static int save(Minecraft mc, MultiClickTrial trial, byte[] body) throws IOException {
         if (body.length < 130 || body[64] != '\n' || body[129] != '\n') return 400;
         String id = new String(body, 0, 64, StandardCharsets.US_ASCII);
         String revision = new String(body, 65, 64, StandardCharsets.US_ASCII);
@@ -69,6 +70,7 @@ final class LiveJoystickBindings {
             if (Objects.equals(existing.get(entry.getKey()), entry.getValue())) continue;
             if (!InventoryButtonTrial.supportedMapping(InventoryButtonTrial.findUnique(mc, entry.getValue().id()))) return 409;
         }
+        if (trial.armed()) return trial.saveAndReplace(mc, selected.identity, store, proposed);
         store.save(proposed);
         return 200;
     }

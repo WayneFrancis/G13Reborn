@@ -14,10 +14,11 @@ internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderV
     CompanionEditPermission EditPermission = CompanionEditPermission.Unknown,
     bool SharedConflictConfirmation = false,
     bool JoystickBindingEdits = false, bool JoystickEditAllowed = false,
-    IReadOnlyList<CompanionJoystickDevice>? JoystickDevices = null);
+    IReadOnlyList<CompanionJoystickDevice>? JoystickDevices = null,
+    bool LiveJoystickEdits = false, bool LiveJoystickEditsEnabled = false);
 
 internal sealed record CompanionJoystickDevice(string Id, string Name, string Path,
-    string Revision, JoystickBindingFile? File, string? Error)
+    string Revision, JoystickBindingFile? File, string? Error, string ActiveRevision = "")
 {
     public override string ToString() => Name + " — " + System.IO.Path.GetFileName(Path);
 }
@@ -134,7 +135,7 @@ internal static class MinecraftCompanionClient
                 string message = code switch
                 {
                     HttpStatusCode.Unauthorized => "Pairing rejected. Verify the current companion token.",
-                    HttpStatusCode.Forbidden when editRoute == "joystick-bindings" => "Save rejected: leave the world, stop any armed trial, open the companion config screen and enable keybinding edits.",
+                    HttpStatusCode.Forbidden when editRoute == "joystick-bindings" => "Save rejected: enable live joystick edits in the companion config screen; use a private singleplayer world and switch focus to G13Reborn. Legacy single-action trials must be stopped.",
                     HttpStatusCode.Conflict when editRoute == "joystick-bindings" => "Save rejected: device, bindings or registered actions changed. Reload live bindings.",
                     HttpStatusCode.Forbidden when edit != null => "Minecraft did not permit the edit. Stay disconnected, open its companion config screen and click Enable keybinding edits.",
                     HttpStatusCode.Forbidden => "Pairing rejected. Verify the current companion token.",
@@ -249,11 +250,15 @@ internal static class MinecraftCompanionClient
                 if (file.DeviceName != name || Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Header))).ToLowerInvariant() != id ||
                     Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() != revision)
                     throw new InvalidDataException("Joystick snapshot fingerprint mismatch.");
-                devices.Add(new(id, name, path, revision, file, null));
+                string active = row.TryGetProperty("activeRevision", out _) ? Field(row, "activeRevision", 64, allowEmpty: true) : "";
+                if (active.Length != 0 && !Regex.IsMatch(active, @"\A[0-9a-f]{64}\z"))
+                    throw new InvalidDataException("Invalid active joystick revision.");
+                devices.Add(new(id, name, path, revision, file, null, active));
             }
         }
         return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission, sharedConfirmation,
-            joystickEdits, joystickAllowed, devices.AsReadOnly());
+            joystickEdits, joystickAllowed, devices.AsReadOnly(),
+            OptionalBool(root, "liveJoystickEdits"), OptionalBool(root, "liveJoystickEditsEnabled"));
     }
 
     private static bool OptionalBool(JsonElement obj, string name)

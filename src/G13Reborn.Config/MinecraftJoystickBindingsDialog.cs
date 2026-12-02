@@ -46,7 +46,8 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         Controls.Add(root);
         root.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(900, 0),
             Text = $"Action list from last live snapshot: Minecraft {snapshot.MinecraftVersion}, companion {snapshot.CompanionVersion}.\r\n" +
-                "Keep Minecraft running at the companion config screen; enable keybinding edits and cancel any armed trial. No changes to keyboard bindings or armed state." }, 0, 0);
+                (snapshot.LiveJoystickEdits ? "Enable live joystick edits in Minecraft, then edit from G13Reborn in a private world. Already-armed plans update on save." :
+                    "Keep Minecraft at its companion config screen; enable keybinding edits and cancel any armed trial.") }, 0, 0);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         _mode.Items.AddRange(Enum.GetValues<JoystickInputMode>().Cast<object>().ToArray());
         bar.Controls.AddRange(new Control[] { _devices, _open, _reload, _choose, _remove, _mode, _save });
@@ -127,7 +128,9 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         _path.Text = device.Path;
         Render(Math.Clamp(selected, 1, _file.Limit));
         _status.Text = $"{device.Name}: {_draft.Count} saved bindings. " +
-            (_snapshot.JoystickEditAllowed ? "Editing permitted." : "Enable keybinding edits and stop any armed trial before saving.");
+            (_snapshot.LiveJoystickEdits ? (device.ActiveRevision.Length == 0 ? "Not armed. " :
+                device.ActiveRevision == device.Revision ? "Active plan matches saved bindings. " : "Active plan differs from saved bindings. ") : "") +
+            (_snapshot.JoystickEditAllowed ? "Editing permitted." : "Enable live joystick edits (or legacy config-screen edits) before saving.");
     }
 
     private async Task ReloadAsync()
@@ -263,7 +266,8 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         var changes = MinecraftJoystickBindings.Changes(_file, expected);
         string details = string.Join("\r\n", changes);
         if (MessageBox.Show(this, $"Save {changes.Count} change(s) through Minecraft?\r\n{original.Path}\r\n\r\n{details}\r\n\r\n" +
-            "Keep the companion config screen open, enable keybinding edits and stop any armed trial. An original-file backup is retained.",
+            (_snapshot.LiveJoystickEdits ? "An already-armed plan for this device will update. Release joystick buttons before resuming gameplay. Unarmed devices remain inactive." :
+                "Keep the companion config screen open, enable keybinding edits and stop any armed trial.") + " An original-file backup is retained.",
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         _busy = true; UpdateControls();
         bool acknowledged = false;
@@ -271,7 +275,7 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         {
             var fresh = await MinecraftCompanionClient.ReadActionsAsync(_port, _token);
             if (!fresh.JoystickEditAllowed)
-                throw new InvalidOperationException("Save not sent: enable keybinding edits at the disconnected companion screen and cancel any armed trial.");
+                throw new InvalidOperationException("Save not sent: enable live joystick edits in Minecraft, then switch focus to G13Reborn in private singleplayer; legacy trials must be stopped.");
             var target = fresh.JoystickDevices?.SingleOrDefault(d => d.Id == original.Id);
             if (target?.File == null || target.Revision != original.Revision)
                 throw new InvalidOperationException("Save not sent: device or bindings changed. Reload live bindings.");
@@ -283,7 +287,10 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
                 throw new InvalidDataException("Save acknowledged but live reread did not match. Reload before retrying.");
             PopulateDevices(original.Id);
             LoadDevice(verified, SelectedButton() ?? 1);
-            _status.Text = $"Saved and verified {_draft.Count} bindings; {changes.Count} changes. Minecraft can remain open.";
+            string activeResult = !_snapshot.LiveJoystickEdits ? "Minecraft can remain open." :
+                verified.ActiveRevision == verified.Revision ? "Active plan updated; release buttons before resuming." :
+                verified.ActiveRevision.Length == 0 ? "Saved only; device is not armed." : "Active plan does not match saved bindings. Inspect before playing.";
+            _status.Text = $"Saved and verified {_draft.Count} bindings; {changes.Count} changes. " + activeResult;
             MessageBox.Show(this, _status.Text + "\r\n\r\n" + details, "Joystick bindings saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception e)

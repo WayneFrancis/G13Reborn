@@ -12,6 +12,7 @@ final class PairingScreen extends Screen {
     private Button startStop;
     private Button copy;
     private Button edits;
+    private Button joystickEdits;
     private boolean allowEdits;
     private LocalActionServer editSession;
     private String status = "";
@@ -24,7 +25,7 @@ final class PairingScreen extends Screen {
 
     @Override protected void init() {
         int x = width / 2 - 110;
-        int y = height / 2 - 36;
+        int y = height / 2 - 60;
         startStop = addRenderableWidget(Button.builder(Component.literal("Start local pairing"), b -> {
             if (mod.server() != null) {
                 allowEdits = false;
@@ -50,11 +51,16 @@ final class PairingScreen extends Screen {
             status = allowEdits ? "Edits enabled while this screen stays open." : "Read-only mode.";
             updateButtons();
         }).bounds(x, y + 48, 220, 20).build());
+        joystickEdits = addRenderableWidget(Button.builder(Component.literal("Enable live joystick edits"), b -> {
+            mod.toggleLiveJoystickEdits();
+            status = mod.liveJoystickEditsEnabled() ? "Live joystick edits enabled for this pairing." : "Live joystick edits disabled.";
+            updateButtons();
+        }).bounds(x, y + 72, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Joystick diagnostics..."), b ->
             minecraft.setScreen(new JoystickDiagnosticsScreen(this, mod.inventoryTrial())))
-            .bounds(x, y + 72, 220, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
             .bounds(x, y + 96, 220, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+            .bounds(x, y + 120, 220, 20).build());
         updateButtons();
     }
 
@@ -64,6 +70,8 @@ final class PairingScreen extends Screen {
         copy.active = running;
         edits.active = running && minecraft.level == null && minecraft.getConnection() == null;
         edits.setMessage(Component.literal(editsAllowed() ? "Disable keybinding edits" : "Enable keybinding edits"));
+        joystickEdits.active = running && (mod.liveJoystickEditsEnabled() || (minecraft.level == null && minecraft.getConnection() == null));
+        joystickEdits.setMessage(Component.literal(mod.liveJoystickEditsEnabled() ? "Disable live joystick edits" : "Enable live joystick edits"));
     }
 
     boolean editsAllowed() {
@@ -83,9 +91,9 @@ final class PairingScreen extends Screen {
         int center = width / 2;
         graphics.drawCenteredString(font, title, center, 12, 0xffffff);
         graphics.drawCenteredString(font, editsAllowed() ? "Keybinding edits enabled — disconnected only." :
-            "Read-only by default. Local computer only.", center, height / 2 - 74, 0xffffff);
+            "Read-only by default. Local computer only.", center, height / 2 - 98, 0xffffff);
         graphics.drawCenteredString(font, server == null ? "Listener disabled" :
-            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 58, 0xffffff);
+            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 82, 0xffffff);
         graphics.drawCenteredString(font, status, center, height / 2 + 94, 0xffffff);
     }
 

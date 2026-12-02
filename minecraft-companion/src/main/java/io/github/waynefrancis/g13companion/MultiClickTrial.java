@@ -53,6 +53,7 @@ final class MultiClickTrial {
     }
 
     private JoystickObservation.Identity device;
+    private Map<Integer, ClickAssignmentPlan.Assignment> activePlan = Map.of();
     private final List<Binding> bindings = new ArrayList<>();
     private final List<Binding> pending = new ArrayList<>();
     private ClientLevel world;
@@ -60,6 +61,50 @@ final class MultiClickTrial {
     private String status = "Multiple actions not armed.";
 
     boolean armed() { return device != null; }
+    boolean activeFor(JoystickObservation.Identity identity) { return armed() && device.equals(identity); }
+
+    String activeRevision(JoystickObservation.Identity identity) throws java.io.IOException {
+        return activeFor(identity) ? JoystickBindingStore.digest(store(identity).encode(activePlan)) : "";
+    }
+
+    private static List<Binding> prepare(Minecraft mc, JoystickObservation.Identity identity,
+                                        Map<Integer, ClickAssignmentPlan.Assignment> plan) {
+        var next = new ArrayList<Binding>();
+        for (var e : plan.entrySet()) {
+            var assignment = e.getValue();
+            KeyMapping mapping = InventoryButtonTrial.findUnique(mc, assignment.id());
+            if (!InventoryButtonTrial.supportedMapping(mapping))
+                throw new IllegalArgumentException("Missing, ambiguous or unsupported action: " + assignment.id());
+            next.add(new Binding(e.getKey(), assignment.id(), mapping, effectiveKind(mc, mapping, assignment.mode())));
+        }
+        return next;
+    }
+
+    // Called only by authorized game-thread live saves. Never activates an unarmed device.
+    int saveAndReplace(Minecraft mc, JoystickObservation.Identity identity,
+                       JoystickBindingStore store, Map<Integer, ClickAssignmentPlan.Assignment> plan) throws java.io.IOException {
+        if (!activeFor(identity) || !pending.isEmpty() ||
+            InventoryButtonTrial.uniqueSlot(identity) != identity.slot() ||
+            (world != null && world != mc.level)) return 409;
+        List<Binding> next;
+        try { next = prepare(mc, identity, plan); }
+        catch (IllegalArgumentException e) { return 409; }
+        // All live mappings are resolved before touching disk or the runtime.
+        // On write failure, stop the active plan rather than risk a disk/runtime mismatch.
+        try { store.save(plan); }
+        catch (java.io.IOException | RuntimeException e) {
+            cancel("Live save failed; active plan stopped. Inspect saved bindings.");
+            throw e;
+        }
+        resetGates();
+        bindings.clear();
+        bindings.addAll(next);
+        activePlan = Map.copyOf(plan);
+        previousScreen = mc.screen;
+        if (next.isEmpty()) cancel("All bindings removed; joystick stopped.");
+        else status = "Saved and replaced active plan; release buttons before using new assignments.";
+        return 200;
+    }
     String status() { return status; }
     String report() {
         var out = new StringBuilder(status).append('\n');
@@ -114,20 +159,14 @@ final class MultiClickTrial {
                 InventoryButtonTrial.uniqueSlot(identity) != identity.slot())
                 throw new IllegalArgumentException("Select a unique readable joystick.");
             var plan = ClickAssignmentPlan.validateAssignments(assignments, identity.buttons());
-            var next = new ArrayList<Binding>();
-            for (var e : plan.entrySet()) {
-                var assignment = e.getValue();
-                KeyMapping mapping = InventoryButtonTrial.findUnique(mc, assignment.id());
-                if (!InventoryButtonTrial.supportedMapping(mapping))
-                    throw new IllegalArgumentException("Missing, ambiguous or unsupported action: " + assignment.id());
-                next.add(new Binding(e.getKey(), assignment.id(), mapping, effectiveKind(mc, mapping, assignment.mode())));
-            }
+            var next = prepare(mc, identity, plan);
             // Validate all mappings before saving; do not arm if saving fails.
             store(identity).save(plan);
             bindings.clear();
             bindings.addAll(next);
             pending.clear();
             device = identity;
+            activePlan = Map.copyOf(plan);
             world = null;
             previousScreen = null;
             status = "Saved and armed " + bindings.size() + " bindings. Enter a private singleplayer world.";
@@ -151,6 +190,7 @@ final class MultiClickTrial {
         pending.clear();
         resetGates();
         device = null;
+        activePlan = Map.of();
         world = null;
         previousScreen = null;
         status = reason;

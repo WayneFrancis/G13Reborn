@@ -92,3 +92,8 @@ Existing 0.14.0 saved assignments load Auto. Select a row, cycle Mode: Auto / Cl
 ## 0.16.0 live saves
 
 Keep Minecraft open at the disconnected companion config screen. Start pairing, enable keybinding edits, cancel armed trial. Desktop Read live actions > Joystick assignments..., select vJoy Device, edit and save. Companion performs save and desktop verifies reread; no arbitrary Java-process check, no manual file browsing, no game restart. After save arm in Minecraft as before. Pairing listener remains active while leaving config screen, but edit permission must be re-enabled on returning. No world-connected edits yet. Old hash-only plans are read and moved to readable device-name/short-fingerprint filenames on successful save; original timestamped .bak retained.
+
+
+## 0.17.0 in-world joystick edits
+
+At main menu open companion config, start pairing and click Enable live joystick edits (separate from keyboard edits). Arm multi-assignment plan as usual, enter private singleplayer, switch focus to G13Reborn, Read live actions / Joystick assignments, change an assignment and Save. Active plan updates without leaving world. Release buttons before returning to game. Inactive plans save only; deleting all disarms. Legacy single-action trials must be stopped; LAN/network excluded. Disable grant in companion config or stop pairing. No saved grant or auto-arm. Old keyboard edit permission unchanged.

@@ -26,6 +26,7 @@ import java.util.concurrent.CompletableFuture;
 @Mod(value = "g13companion", dist = Dist.CLIENT)
 public final class CompanionMod {
     private volatile LocalActionServer server;
+    private LocalActionServer joystickEditSession;
     private final String version;
     private final InventoryButtonTrial inventoryTrial = new InventoryButtonTrial();
 
@@ -40,7 +41,11 @@ public final class CompanionMod {
 
     private void shutdown(GameShuttingDownEvent event) { inventoryTrial.cancel("Game shutdown."); stop(); }
 
-    private void clientPreTick(ClientTickEvent.Pre event) { inventoryTrial.preTick(Minecraft.getInstance()); }
+    private void clientPreTick(ClientTickEvent.Pre event) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level != null && !privateWorld(client)) joystickEditSession = null;
+        inventoryTrial.preTick(client);
+    }
     private void clientTick(ClientTickEvent.Post event) { inventoryTrial.postTick(Minecraft.getInstance()); }
 
     InventoryButtonTrial inventoryTrial() { return inventoryTrial; }
@@ -55,7 +60,31 @@ public final class CompanionMod {
     }
 
     void stop() {
+        joystickEditSession = null;
         if (server != null) { server.close(); server = null; }
+    }
+
+    boolean liveJoystickEditsEnabled() {
+        return joystickEditSession != null && joystickEditSession == server();
+    }
+
+    void toggleLiveJoystickEdits() {
+        Minecraft client = Minecraft.getInstance();
+        if (liveJoystickEditsEnabled()) joystickEditSession = null;
+        else if (client.level == null && client.getConnection() == null && client.screen instanceof PairingScreen)
+            joystickEditSession = server();
+    }
+
+    private static boolean privateWorld(Minecraft client) {
+        var integrated = client.getSingleplayerServer();
+        return client.level != null && integrated != null && !integrated.isPublished();
+    }
+
+    private boolean joystickEditAllowed(Minecraft client) {
+        return LiveJoystickEditGate.allows(server() != null, liveJoystickEditsEnabled(),
+            editPermission(client).equals("enabled"), client.level != null, client.getConnection() != null,
+            privateWorld(client), !client.isWindowActive() || client.screen != null || client.isPaused())
+            && (!inventoryTrial.armed() || inventoryTrial.multi().armed());
     }
 
     private CompletableFuture<byte[]> requestSnapshot(Minecraft client) {
@@ -133,9 +162,10 @@ public final class CompanionMod {
         client.execute(() -> {
             if (future.isDone()) return;
             try {
-                if (server != session || !session.running() || !editPermission(client).equals("enabled") ||
-                    inventoryTrial.armed()) { future.complete(403); return; }
-                future.complete(LiveJoystickBindings.save(client, body));
+                if (server != session || !session.running() || !joystickEditAllowed(client)) {
+                    future.complete(403); return;
+                }
+                future.complete(LiveJoystickBindings.save(client, inventoryTrial.multi(), body));
             } catch (IOException | RuntimeException e) { future.completeExceptionally(e); }
         });
         return future;
@@ -179,8 +209,11 @@ public final class CompanionMod {
         root.addProperty("editPermission", editPermission(client));
         root.addProperty("sharedConflictConfirmation", true);
         root.addProperty("joystickBindingEdits", true);
-        root.addProperty("joystickEditAllowed", editPermission(client).equals("enabled") && !inventoryTrial.armed());
-        root.add("joystickDevices", client.screen instanceof PairingScreen ? LiveJoystickBindings.snapshot(client) : new JsonArray());
+        root.addProperty("joystickEditAllowed", joystickEditAllowed(client));
+        root.addProperty("liveJoystickEdits", true);
+        root.addProperty("liveJoystickEditsEnabled", liveJoystickEditsEnabled());
+        root.add("joystickDevices", (client.level == null && client.getConnection() == null) || privateWorld(client)
+            ? LiveJoystickBindings.snapshot(client, inventoryTrial.multi()) : new JsonArray());
         JsonArray actions = new JsonArray();
         Set<String> ids = new HashSet<>();
         for (KeyMapping mapping : mappings) {

@@ -148,6 +148,22 @@ public final class LocalActionServerSmoke {
                     java.nio.file.Files.deleteIfExists(path);
             }
         }
+        check(!LiveJoystickEditGate.allows(false, true, true, false, false, false, true),
+            "No pairing denies all live edits");
+        check(LiveJoystickEditGate.allows(true, false, true, false, false, false, false),
+            "Legacy menu permission retained");
+        check(LiveJoystickEditGate.allows(true, true, false, false, false, false, false),
+            "Session permission persists outside config screen");
+        check(!LiveJoystickEditGate.allows(true, true, true, false, true, false, true),
+            "Connecting state denied");
+        check(!LiveJoystickEditGate.allows(true, false, true, true, true, true, true),
+            "Screen-only grant cannot edit connected world");
+        check(!LiveJoystickEditGate.allows(true, true, true, true, true, false, true),
+            "Network or LAN world denied");
+        check(!LiveJoystickEditGate.allows(true, true, false, true, true, true, false),
+            "Focused gameplay denies live edit");
+        check(LiveJoystickEditGate.allows(true, true, false, true, true, true, true),
+            "Explicit grant permits suspended private-world edit");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

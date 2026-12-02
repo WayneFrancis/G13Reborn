@@ -71,7 +71,7 @@ internal sealed class MinecraftCompanionDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(root);
         root.Controls.Add(new Label { AutoSize = true, Text =
-            "Manual local pairing. Edits require a disconnected Minecraft client and explicit permission in its companion screen." }, 0, 0);
+            "Manual local pairing. Keyboard edits require the disconnected config screen. Live joystick edits have separate permission." }, 0, 0);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         bar.Controls.AddRange(new Control[] { new Label { Text = "Port", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _port, new Label { Text = "Token", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },

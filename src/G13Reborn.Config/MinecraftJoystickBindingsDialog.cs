@@ -21,6 +21,9 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
     private readonly Button _choose = new() { Text = "Choose action...", AutoSize = true };
     private readonly Button _remove = new() { Text = "Remove assignment", AutoSize = true };
     private readonly Button _save = new() { Text = "Save bindings", AutoSize = true };
+    private readonly Button _arm = new() { Text = "Arm saved bindings", AutoSize = true };
+    private readonly Button _disarm = new() { Text = "Disarm", AutoSize = true };
+    private readonly Label _active = new() { AutoSize = true, MaximumSize = new Size(900, 0) };
     private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
     private readonly DataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnly = true,
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
@@ -37,7 +40,8 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         Size = new Size(1000, 620);
         MinimumSize = new Size(730, 430);
         WindowPlacement.Attach(this, "minecraft-joystick");
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8) };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -46,11 +50,11 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         Controls.Add(root);
         root.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(900, 0),
             Text = $"Action list from last live snapshot: Minecraft {snapshot.MinecraftVersion}, companion {snapshot.CompanionVersion}.\r\n" +
-                (snapshot.LiveJoystickEdits ? "Enable live joystick edits in Minecraft, then edit from G13Reborn in a private world. Already-armed plans update on save." :
+                (snapshot.LiveJoystickEdits ? "Enable live joystick edits in Minecraft, then edit from G13Reborn. Already-armed plans update on save." :
                     "Keep Minecraft at its companion config screen; enable keybinding edits and cancel any armed trial.") }, 0, 0);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         _mode.Items.AddRange(Enum.GetValues<JoystickInputMode>().Cast<object>().ToArray());
-        bar.Controls.AddRange(new Control[] { _devices, _open, _reload, _choose, _remove, _mode, _save });
+        bar.Controls.AddRange(new Control[] { _devices, _open, _reload, _choose, _remove, _mode, _save, _arm, _disarm });
         root.Controls.Add(bar, 0, 1);
         root.Controls.Add(_path, 0, 2);
         root.Controls.Add(_status, 0, 3);
@@ -59,7 +63,8 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         _grid.Columns[0].FillWeight = 35;
         _grid.Columns[2].FillWeight = 45;
         foreach (DataGridViewColumn c in _grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
-        root.Controls.Add(_grid, 0, 4);
+        root.Controls.Add(_active, 0, 4);
+        root.Controls.Add(_grid, 0, 5);
         _open.Click += (_, _) =>
         {
             if (_devices.SelectedItem is CompanionJoystickDevice d && DiscardConfirmed()) LoadDevice(d, 1);
@@ -76,6 +81,8 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             }
         };
         _save.Click += async (_, _) => await SaveFileAsync();
+        _arm.Click += async (_, _) => await ActivateAsync(true);
+        _disarm.Click += async (_, _) => await ActivateAsync(false);
         _grid.SelectionChanged += (_, _) => { if (!_rendering) UpdateControls(); };
         _mode.SelectedIndexChanged += (_, _) =>
         {
@@ -201,6 +208,12 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             _mode.SelectedItem = value?.Mode;
             _reload.Enabled = _open.Enabled = _devices.Enabled = _grid.Enabled = !_busy;
             _save.Enabled = !_busy && Dirty;
+            _arm.Visible = _disarm.Visible = _active.Visible = _snapshot.JoystickActivation;
+            _arm.Enabled = !_busy && _snapshot.JoystickActivation && !_snapshot.JoystickTrialArmed &&
+                !Dirty && _file != null && _file.Assignments.Count > 0;
+            _disarm.Enabled = !_busy && _snapshot.JoystickActivation && _snapshot.JoystickTrialArmed;
+            _active.Text = (_snapshot.JoystickTrialArmed ? "ARMED (last read): " : "NOT ARMED (last read): ") + _snapshot.JoystickTrialStatus;
+            _active.ForeColor = _snapshot.JoystickTrialArmed ? Color.DarkGreen : Color.DarkRed;
             Text = "Minecraft joystick assignments — live editor" + (Dirty ? " *" : "");
         }
         finally { _rendering = previous; }
@@ -262,6 +275,42 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         }
     }
 
+    private async Task ActivateAsync(bool arm)
+    {
+        if (_busy || !_snapshot.JoystickActivation || (arm && (_device == null || Dirty))) return;
+        var selected = _device;
+        if (MessageBox.Show(this, arm ? "Arm the saved bindings for " + selected!.Name +
+            "? Release all joystick buttons before returning to gameplay. Follow the server's input rules." :
+            "Disarm the currently active joystick bindings? Saved assignments will be retained.",
+            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        _busy = true; UpdateControls();
+        try
+        {
+            var fresh = await MinecraftCompanionClient.ReadActionsAsync(_port, _token);
+            if (!fresh.JoystickEditAllowed) throw new InvalidOperationException("Enable live joystick edits and switch focus away from Minecraft first.");
+            CompanionJoystickDevice? target = null;
+            if (arm)
+            {
+                target = fresh.JoystickDevices?.SingleOrDefault(d => d.Id == selected!.Id);
+                if (fresh.JoystickTrialArmed || target?.File == null || target.Revision != selected!.Revision)
+                    throw new InvalidOperationException("Device, saved plan or arm state changed. Reload live bindings.");
+            }
+            await MinecraftCompanionClient.ActivateJoystickAsync(_port, _token, target);
+            _snapshot = await MinecraftCompanionClient.ReadActionsAsync(_port, _token);
+            bool verified = arm ? target != null && _snapshot.JoystickTrialArmed &&
+                _snapshot.JoystickDevices?.Any(d => d.Id == target.Id && d.ActiveRevision == target.Revision) == true :
+                !_snapshot.JoystickTrialArmed;
+            if (!verified) throw new InvalidDataException("Activation acknowledged but state did not match. Reload before retrying.");
+            PopulateDevices(selected?.Id);
+            // Disarming must not discard unsaved edits.
+            if (!Dirty && _devices.SelectedItem is CompanionJoystickDevice d && d.File != null)
+                LoadDevice(d, SelectedButton() ?? 1);
+            _status.Text = arm ? "Armed and verified. Release buttons before playing." : "Disarmed and verified. Saved bindings retained.";
+        }
+        catch (Exception e) { _status.Text = "Activation not verified: " + e.Message; }
+        finally { _busy = false; UpdateControls(); }
+    }
+
     private async Task SaveFileAsync()
     {
         if (_busy || _file == null || _device == null || !Dirty) return;
@@ -279,7 +328,7 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         {
             var fresh = await MinecraftCompanionClient.ReadActionsAsync(_port, _token);
             if (!fresh.JoystickEditAllowed)
-                throw new InvalidOperationException("Save not sent: enable live joystick edits in Minecraft, then switch focus to G13Reborn in private singleplayer; legacy trials must be stopped.");
+                throw new InvalidOperationException("Save not sent: enable live joystick edits in Minecraft, then switch focus to G13Reborn; legacy trials must be stopped.");
             var target = fresh.JoystickDevices?.SingleOrDefault(d => d.Id == original.Id);
             if (target?.File == null || target.Revision != original.Revision)
                 throw new InvalidOperationException("Save not sent: device or bindings changed. Reload live bindings.");

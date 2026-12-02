@@ -15,7 +15,8 @@ internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderV
     bool SharedConflictConfirmation = false,
     bool JoystickBindingEdits = false, bool JoystickEditAllowed = false,
     IReadOnlyList<CompanionJoystickDevice>? JoystickDevices = null,
-    bool LiveJoystickEdits = false, bool LiveJoystickEditsEnabled = false);
+    bool LiveJoystickEdits = false, bool LiveJoystickEditsEnabled = false,
+    bool JoystickActivation = false, bool JoystickTrialArmed = false, string JoystickTrialStatus = "");
 
 internal sealed record CompanionJoystickDevice(string Id, string Name, string Path,
     string Revision, JoystickBindingFile? File, string? Error, string ActiveRevision = "")
@@ -97,6 +98,17 @@ internal static class MinecraftCompanionClient
         if (Field(doc.RootElement, "status", 32) != "applied") throw new InvalidDataException("Save acknowledgment invalid.");
     }
 
+    internal static async Task ActivateJoystickAsync(int port, string token, CompanionJoystickDevice? device,
+        CancellationToken cancellationToken = default)
+    {
+        string command = device == null ? "disarm" : "arm\n" + device.Id + "\n" + device.Revision;
+        var reply = await RequestAsync(port, token, Encoding.ASCII.GetBytes(command), cancellationToken,
+            "joystick-activation").ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(reply);
+        UniqueObject(doc.RootElement);
+        if (Field(doc.RootElement, "status", 32) != "applied") throw new InvalidDataException("Activation acknowledgment invalid.");
+    }
+
     private static async Task<byte[]> RequestAsync(int port, string token, byte[]? edit,
         CancellationToken cancellationToken, string editRoute = "rebind")
     {
@@ -135,7 +147,8 @@ internal static class MinecraftCompanionClient
                 string message = code switch
                 {
                     HttpStatusCode.Unauthorized => "Pairing rejected. Verify the current companion token.",
-                    HttpStatusCode.Forbidden when editRoute == "joystick-bindings" => "Save rejected: enable live joystick edits in the companion config screen; use a private singleplayer world and switch focus to G13Reborn. Legacy single-action trials must be stopped.",
+                    HttpStatusCode.Forbidden when editRoute is "joystick-bindings" or "joystick-activation" => "Request rejected: enable live joystick edits in Minecraft and switch focus to G13Reborn. Legacy single-action trials must be stopped.",
+                    HttpStatusCode.Conflict when editRoute == "joystick-activation" => "Activation rejected: saved plan, device or active state changed; reload live bindings.",
                     HttpStatusCode.Conflict when editRoute == "joystick-bindings" => "Save rejected: device, bindings or registered actions changed. Reload live bindings.",
                     HttpStatusCode.Forbidden when edit != null => "Minecraft did not permit the edit. Stay disconnected, open its companion config screen and click Enable keybinding edits.",
                     HttpStatusCode.Forbidden => "Pairing rejected. Verify the current companion token.",
@@ -258,7 +271,9 @@ internal static class MinecraftCompanionClient
         }
         return new CompanionSnapshot(game, loader, companion, rows.AsReadOnly(), permission, sharedConfirmation,
             joystickEdits, joystickAllowed, devices.AsReadOnly(),
-            OptionalBool(root, "liveJoystickEdits"), OptionalBool(root, "liveJoystickEditsEnabled"));
+            OptionalBool(root, "liveJoystickEdits"), OptionalBool(root, "liveJoystickEditsEnabled"),
+            OptionalBool(root, "joystickActivation"), OptionalBool(root, "joystickTrialArmed"),
+            root.TryGetProperty("joystickTrialStatus", out _) ? Field(root, "joystickTrialStatus", 1024, allowEmpty: true) : "");
     }
 
     private static bool OptionalBool(JsonElement obj, string name)

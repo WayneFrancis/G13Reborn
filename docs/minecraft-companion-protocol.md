@@ -71,3 +71,8 @@ GET actions advertises joystickBindingEdits, joystickEditAllowed, joystickDevice
 ## 0.17.0 live active-plan replacement
 
 Snapshot adds liveJoystickEdits capability, liveJoystickEditsEnabled session grant and optional activeRevision per device (canonical loaded plan digest, empty when inactive). Same authenticated POST route and stale saved revision. Grant independent of keyboard rebind, opt-in only on disconnected companion screen, session-scoped, revoked on observed LAN/network world or pairing stop. In private world mutation requires suspended gameplay input (unfocused, screen open or paused). Armed multi-plan only replaced for exact same identity and world, no pending queued clicks; all target mappings revalidated before persistence, then replace on client thread and reset held overlay/neutral gates. Empty plan stops, inactive plan not armed, failed write disarms active plan. Legacy single-action trial blocks writes. Device snapshot only disconnected or private world. No network world writes.
+
+
+## 0.18.0 connected worlds and activation
+
+Live grant no longer revoked on LAN/server entry; mutation requires ready connected world and suspended gameplay or authorized disconnected menu. Snapshot adds joystickActivation, joystickTrialArmed, joystickTrialStatus. POST /v1/joystick-activation bounded 134 bytes, UTF-8 text/plain, same bearer/session/game-thread permission. Body exact disarm or arm LF device fingerprint LF canonical saved revision; arm only when inactive, validates nonempty saved plan and all mappings. Disarm clears overlay/pending gates and retains files. Legacy trial blocks mutation. No auto arm. World/connection change cancels multi plan. Desktop rereads after acknowledgment; status is last read.

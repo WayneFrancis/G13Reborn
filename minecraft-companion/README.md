@@ -97,3 +97,8 @@ Keep Minecraft open at the disconnected companion config screen. Start pairing, 
 ## 0.17.0 in-world joystick edits
 
 At main menu open companion config, start pairing and click Enable live joystick edits (separate from keyboard edits). Arm multi-assignment plan as usual, enter private singleplayer, switch focus to G13Reborn, Read live actions / Joystick assignments, change an assignment and Save. Active plan updates without leaving world. Release buttons before returning to game. Inactive plans save only; deleting all disarms. Legacy single-action trials must be stopped; LAN/network excluded. Disable grant in companion config or stop pairing. No saved grant or auto-arm. Old keyboard edit permission unchanged.
+
+
+## 0.18.0 multiplayer and desktop arm/disarm
+
+Enable live joystick edits once at disconnected config screen. Use Multiple assignments Save + arm before entering a world, or G13Reborn Joystick assignments > Arm saved bindings while alt-tabbed from a loaded world. Server/LAN support is client-side normal action mapping; observe server rules. Save replaces active plan as before. Disarm retains saved settings. Disconnect or world/connection change disarms; rearm from desktop. No auto arm; legacy single-action trials remain private-only. Keyboard edit restriction unchanged.

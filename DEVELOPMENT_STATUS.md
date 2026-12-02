@@ -631,3 +631,8 @@ User reports CS8600 and CS8602 at the two ComboBox.Items casts in MinecraftJoyst
 ## 0.18.0 multiplayer multi-plan support, companion groundwork
 
 User confirms singleplayer bindings work but multiplayer not; 0.17 deliberately restricted network/LAN. Warning cleanup Windows CI 46806080907 passed. Multi trial and overlay now permit ready connected worlds, retain exact world/connection identity, cancel on change or loss, retain focus/context/neutral gates. Live edit grant retained across network/LAN, mutation requires suspended ready world or authorized menu. New bounded authenticated joystick-activation route (arm LF fingerprint LF revision, or disarm), saved plan validation, game-thread authorization, active status. Legacy single-action trials remain private-only, keyboard edits unchanged. No automatic arming or direct packet generation. Desktop integration follows; CI/runtime pending. Main untouched.
+
+
+## 0.18.0 desktop activation integration
+
+Companion groundwork 4b0ee9c. Desktop now exposes Arm saved bindings and Disarm plus last-read global arm status and reason; capability gated for older versions, preflight permission and revision, explicit default-No confirmation, post-ack active revision/state verification. Unsaved draft cannot arm and disarming retains draft. Both builds pending; multiplayer/runtime acceptance unverified. Test same world save, arm/disarm, movement release, server disconnect/reconnect and rearm, dimension change. Main untouched.

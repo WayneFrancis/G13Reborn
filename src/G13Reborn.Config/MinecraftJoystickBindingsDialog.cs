@@ -7,8 +7,11 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
     private readonly CompanionSnapshot _snapshot;
     private JoystickBindingFile? _file;
     private readonly SortedDictionary<int, JoystickAssignment> _draft = new();
-    private bool _dirty, _rendering;
+    private bool _rendering;
+    private bool Dirty => _file != null && MinecraftJoystickBindings.Changes(_file, _draft).Count != 0;
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(900, 0) };
+    private readonly TextBox _path = new() { Dock = DockStyle.Fill, ReadOnly = true };
+    private readonly Button _reload = new() { Text = "Reload same file", AutoSize = true };
     private readonly Button _open = new() { Text = "Open saved bindings...", AutoSize = true };
     private readonly Button _choose = new() { Text = "Choose action...", AutoSize = true };
     private readonly Button _remove = new() { Text = "Remove assignment", AutoSize = true };
@@ -26,7 +29,9 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1000, 620);
         MinimumSize = new Size(730, 430);
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(8) };
+        WindowPlacement.Attach(this, "minecraft-joystick");
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -37,18 +42,31 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
                 "Close Minecraft before saving. Select the saved file from the SAME instance. No changes to keyboard bindings or armed state." }, 0, 0);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         _mode.Items.AddRange(Enum.GetValues<JoystickInputMode>().Cast<object>().ToArray());
-        bar.Controls.AddRange(new Control[] { _open, _choose, _remove, _mode, _save });
+        bar.Controls.AddRange(new Control[] { _open, _reload, _choose, _remove, _mode, _save });
         root.Controls.Add(bar, 0, 1);
-        root.Controls.Add(_status, 0, 2);
+        root.Controls.Add(_path, 0, 2);
+        root.Controls.Add(_status, 0, 3);
         foreach (string name in new[] { "Button", "Action", "Mode", "Action ID" })
             _grid.Columns.Add(name, name);
         _grid.Columns[0].FillWeight = 35;
         _grid.Columns[2].FillWeight = 45;
         foreach (DataGridViewColumn c in _grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
-        root.Controls.Add(_grid, 0, 3);
+        root.Controls.Add(_grid, 0, 4);
         _open.Click += (_, _) => OpenFile();
+        _reload.Click += (_, _) =>
+        {
+            if (_file != null && DiscardConfirmed()) LoadFile(_file.Path, SelectedButton() ?? 1);
+        };
         _choose.Click += (_, _) => ChooseAction();
-        _remove.Click += (_, _) => { if (SelectedButton() is int b && _draft.Remove(b)) { _dirty = true; Render(b); } };
+        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) ChooseAction(); };
+        _remove.Click += (_, _) =>
+        {
+            if (SelectedButton() is int b && _draft.Remove(b))
+            {
+                Render(b);
+                DraftStatus($"Button {b} removed.");
+            }
+        };
         _save.Click += (_, _) => SaveFile();
         _grid.SelectionChanged += (_, _) => { if (!_rendering) UpdateControls(); };
         _mode.SelectedIndexChanged += (_, _) =>
@@ -56,8 +74,8 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             if (_rendering || SelectedButton() is not int b || !_draft.TryGetValue(b, out var old) ||
                 _mode.SelectedItem is not JoystickInputMode mode || mode == old.Mode) return;
             _draft[b] = old with { Mode = mode };
-            _dirty = true;
             Render(b);
+            DraftStatus($"Button {b}: mode {mode}.");
         };
         FormClosing += (_, e) => { if (!DiscardConfirmed()) e.Cancel = true; };
         _status.Text = "Open a saved companion binding file to begin.";
@@ -67,7 +85,7 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
     private int? SelectedButton() => _grid.SelectedRows.Count == 1 &&
         _grid.SelectedRows[0].Tag is int button ? button : null;
 
-    private bool DiscardConfirmed() => !_dirty ||
+    private bool DiscardConfirmed() => !Dirty ||
         MessageBox.Show(this, "Discard unsaved joystick assignment changes?", Text,
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
@@ -78,17 +96,28 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             CheckFileExists = true, Multiselect = false, Title = "Select existing saved joystick bindings" };
         if (_file != null) dialog.InitialDirectory = Path.GetDirectoryName(_file.Path);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        LoadFile(dialog.FileName, 1);
+    }
+
+    private void LoadFile(string path, int selected)
+    {
         try
         {
-            var loaded = MinecraftJoystickBindings.Load(dialog.FileName);
+            var loaded = MinecraftJoystickBindings.Load(path);
             _file = loaded;
             _draft.Clear();
             foreach (var pair in loaded.Assignments) _draft.Add(pair.Key, pair.Value);
-            _dirty = false;
-            Render(1);
-            _status.Text = $"{loaded.DeviceName}: loaded {loaded.Assignments.Count} bindings. {loaded.Path}";
+            _path.Text = loaded.Path;
+            Render(Math.Clamp(selected, 1, loaded.Limit));
+            _status.Text = $"{loaded.DeviceName}: loaded {loaded.Assignments.Count} bindings from disk. No unsaved changes.";
         }
         catch (Exception e) { MessageBox.Show(this, e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
+    private void DraftStatus(string message)
+    {
+        int count = _file == null ? 0 : MinecraftJoystickBindings.Changes(_file, _draft).Count;
+        _status.Text = $"{message} {count} unsaved change(s); {_draft.Count} assigned.";
     }
 
     private void Render(int selected)
@@ -127,7 +156,9 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             _choose.Enabled = _file != null && b.HasValue;
             _remove.Enabled = _mode.Enabled = value != null;
             _mode.SelectedItem = value?.Mode;
-            _save.Enabled = _file != null && _dirty;
+            _reload.Enabled = _file != null;
+            _save.Enabled = Dirty;
+            Text = "Minecraft joystick assignments — offline editor" + (Dirty ? " *" : "");
         }
         finally { _rendering = previous; }
     }
@@ -137,6 +168,7 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         if (SelectedButton() is not int button) return;
         using var dialog = new Form { Text = $"Choose registered action for button {button}",
             Size = new Size(850, 500), MinimumSize = new Size(620, 340), StartPosition = FormStartPosition.CenterParent };
+        WindowPlacement.Attach(dialog, "minecraft-joystick-action-picker");
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -146,7 +178,18 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             AllowUserToDeleteRows = false, RowHeadersVisible = false, MultiSelect = false,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
         foreach (string col in new[] { "Action", "Category", "Input", "Action ID" }) list.Columns.Add(col, col);
-        var select = new Button { Text = "Select", AutoSize = true, DialogResult = DialogResult.OK, Enabled = false };
+        CompanionAction? chosen = null;
+        var select = new Button { Text = "Select action", AutoSize = true, Enabled = false };
+        void AcceptSelection()
+        {
+            if (list.SelectedRows.Count != 1 || list.SelectedRows[0].Tag is not CompanionAction action) return;
+            // Capture the selection while the dialog is still active.
+            chosen = action;
+            dialog.DialogResult = DialogResult.OK;
+            dialog.Close();
+        }
+        select.Click += (_, _) => AcceptSelection();
+        list.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) AcceptSelection(); };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         footer.Controls.AddRange(new Control[] { select, cancel });
@@ -167,13 +210,12 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         list.SelectionChanged += (_, _) => select.Enabled = list.SelectedRows.Count == 1;
         search.TextChanged += (_, _) => Filter();
         Filter();
-        if (dialog.ShowDialog(this) != DialogResult.OK || list.SelectedRows.Count != 1 ||
-            list.SelectedRows[0].Tag is not CompanionAction chosen) return;
+        if (dialog.ShowDialog(this) != DialogResult.OK || chosen == null) return;
         if (!_draft.TryGetValue(button, out var old) || old.Id != chosen.Id)
         {
             _draft[button] = new JoystickAssignment(chosen.Id, JoystickInputMode.Auto);
-            _dirty = true;
             Render(button);
+            DraftStatus($"Button {button}: {chosen.Description} ({chosen.Id}).");
         }
     }
 
@@ -194,21 +236,31 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
 
     private void SaveFile()
     {
-        if (_file == null || !_dirty) return;
+        if (_file == null || !Dirty) return;
         var original = _file;
-        if (MessageBox.Show(this, $"Save {_draft.Count} joystick assignments to:\r\n{original.Path}\r\n\r\n" +
+        var expected = new SortedDictionary<int, JoystickAssignment>(_draft);
+        var changes = MinecraftJoystickBindings.Changes(original, expected);
+        string details = string.Join("\r\n", changes);
+        if (MessageBox.Show(this, $"Save {changes.Count} change(s) to:\r\n{original.Path}\r\n\r\n{details}\r\n\r\n" +
             "Confirm Minecraft is closed and this is the same instance as the action snapshot. An original-file backup will be retained.",
-            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            DraftStatus("Save cancelled.");
+            return;
+        }
         try
         {
-            string backup = MinecraftJoystickBindings.Save(original, _draft, RequireJavaClosed);
+            string backup = MinecraftJoystickBindings.Save(original, expected, RequireJavaClosed);
             var verified = MinecraftJoystickBindings.Load(original.Path);
-            if (!verified.Assignments.OrderBy(x => x.Key).SequenceEqual(_draft))
+            if (!verified.Assignments.OrderBy(x => x.Key).SequenceEqual(expected))
                 throw new InvalidDataException("Save could not be verified. Reopen the file before retrying.");
             _file = verified;
-            _dirty = false;
-            _status.Text = backup.Length == 0 ? "No changes required." : "Saved and reread successfully. Backup: " + backup;
-            UpdateControls();
+            _draft.Clear();
+            foreach (var pair in verified.Assignments) _draft.Add(pair.Key, pair.Value);
+            Render(SelectedButton() ?? 1);
+            _status.Text = $"Saved and reread {verified.Assignments.Count} bindings; {changes.Count} changes verified.";
+            MessageBox.Show(this, _status.Text + "\r\n\r\n" + details + "\r\n\r\nFile: " + original.Path +
+                "\r\nBackup: " + backup, "Joystick bindings saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception e)
         {

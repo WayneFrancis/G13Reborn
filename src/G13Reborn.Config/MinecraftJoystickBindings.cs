@@ -94,6 +94,20 @@ internal static class MinecraftJoystickBindings
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out n) &&
         n >= min && n <= max && text == n.ToString(CultureInfo.InvariantCulture);
 
+    internal static IReadOnlyList<string> Changes(JoystickBindingFile original, IReadOnlyDictionary<int, JoystickAssignment> values)
+    {
+        var changes = new List<string>();
+        foreach (int button in original.Assignments.Keys.Union(values.Keys).OrderBy(b => b))
+        {
+            original.Assignments.TryGetValue(button, out var old);
+            values.TryGetValue(button, out var next);
+            if (old == next) continue;
+            string Show(JoystickAssignment? a) => a == null ? "(unassigned)" : $"{a.Id} [{a.Mode}]";
+            changes.Add($"Button {button}: {Show(old)} → {Show(next)}");
+        }
+        return changes;
+    }
+
     internal static byte[] Encode(JoystickBindingFile original, IReadOnlyDictionary<int, JoystickAssignment> values)
     {
         Validate(original.Limit, values);
@@ -135,6 +149,8 @@ internal static class MinecraftJoystickBindings
             if (!ReadBytes(original.Path).AsSpan().SequenceEqual(original.Original))
                 throw new InvalidDataException("Binding file changed before save. Reopen it.");
             File.Replace(temp, original.Path, backup);
+            if (!ReadBytes(original.Path).AsSpan().SequenceEqual(bytes))
+                throw new IOException("Written bytes did not match the requested bindings. Original backup: " + backup);
             return backup;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

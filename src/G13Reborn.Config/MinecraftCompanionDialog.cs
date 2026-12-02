@@ -46,6 +46,7 @@ internal sealed class MinecraftCompanionDialog : Form
         Size = new Size(1080, 650);
         MinimumSize = new Size(750, 430);
         StartPosition = FormStartPosition.CenterParent;
+        WindowPlacement.Attach(this, "minecraft-companion");
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(8) };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -282,6 +283,7 @@ internal sealed class MinecraftCompanionDialog : Form
         using var dialog = new Form { Text = "Review shared Minecraft keybindings", Size = new Size(780, 460),
             MinimumSize = new Size(600, 340), StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false, MaximizeBox = true };
+        WindowPlacement.Attach(dialog, "minecraft-shared-bindings");
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(10) };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));

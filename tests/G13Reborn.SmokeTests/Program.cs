@@ -2433,11 +2433,21 @@ try
     var joystickDraft = joystickLoaded.Assignments.ToDictionary(x => x.Key, x => x.Value);
     joystickDraft[5] = new JoystickAssignment("key.jump", JoystickInputMode.Hold);
     joystickDraft[32] = new JoystickAssignment("key.drop", JoystickInputMode.Click);
+    joystickDraft[11] = new JoystickAssignment("key.test.toggle_engine", JoystickInputMode.Auto);
+    var joystickChanges = MinecraftJoystickBindings.Changes(joystickLoaded, joystickDraft);
+    Check(joystickChanges.Count == 3 && joystickChanges.Any(x => x.Contains("Button 11: (unassigned)") &&
+        x.Contains("key.test.toggle_engine")), "Preview includes newly assigned button 11");
+    Check(MinecraftJoystickBindings.Changes(joystickLoaded, joystickLoaded.Assignments).Count == 0,
+        "No changes when draft equals disk");
     int joystickGuards = 0;
     string joystickBackup = MinecraftJoystickBindings.Save(joystickLoaded, joystickDraft, () => joystickGuards++);
     Check(joystickGuards == 2 && File.ReadAllText(joystickBackup) == joystickV1 &&
         MinecraftJoystickBindings.Load(joystickPath).Assignments.OrderBy(x => x.Key).SequenceEqual(joystickDraft.OrderBy(x => x.Key)),
         "Desktop saves v2 modes and retains exact original backup");
+    var joystickReload = MinecraftJoystickBindings.Load(joystickPath);
+    Check(joystickReload.Assignments[11].Id == "key.test.toggle_engine" &&
+        MinecraftJoystickBindings.Changes(joystickReload, joystickDraft).Count == 0,
+        "New button 11 survives immediate independent disk reload");
     bool joystickStale = false;
     try { MinecraftJoystickBindings.Save(joystickLoaded, joystickDraft, () => { }); }
     catch (InvalidDataException) { joystickStale = true; }

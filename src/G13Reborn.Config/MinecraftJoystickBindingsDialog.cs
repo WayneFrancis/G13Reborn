@@ -107,10 +107,14 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
         if (_devices.Items.Count == 0) return;
         int index = -1;
         for (int i = 0; i < _devices.Items.Count; i++)
-            if (((CompanionJoystickDevice)_devices.Items[i]).Id == selected) index = i;
+            if (_devices.Items[i] is CompanionJoystickDevice device && device.Id == selected) index = i;
         if (index < 0 && selected == null)
             for (int i = 0; i < _devices.Items.Count; i++)
-                if (((CompanionJoystickDevice)_devices.Items[i]).Name == "vJoy Device") { index = i; break; }
+                if (_devices.Items[i] is CompanionJoystickDevice candidate && candidate.Name == "vJoy Device")
+                {
+                    index = i;
+                    break;
+                }
         _devices.SelectedIndex = index < 0 && selected == null ? 0 : index;
     }
 

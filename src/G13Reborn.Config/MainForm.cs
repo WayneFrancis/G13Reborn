@@ -90,6 +90,7 @@ public sealed class MainForm : Form
     private bool _startingForwarding;
     private bool _stoppingForwarding;
     private AssignmentReferenceWindow? _assignmentReference;
+    private readonly MinecraftCompanionSession _minecraftSession = new();
     private readonly Button _hideToTray = new() { Text = "Hide to tray...", Width = 174, Height = 30 };
     private NotifyIcon? _trayIcon;
     private ContextMenuStrip? _trayMenu;
@@ -434,7 +435,7 @@ public sealed class MainForm : Form
         companion.Click += (_, _) =>
         {
             if (_startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
-            using var dialog = new MinecraftCompanionDialog();
+            using var dialog = new MinecraftCompanionDialog(_minecraftSession);
             dialog.ShowDialog(this);
         };
         sidebar.Controls.Add(companion);

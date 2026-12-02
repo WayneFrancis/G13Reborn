@@ -1,6 +1,15 @@
 namespace G13Reborn.Config;
 
-/// <summary>Explicit one-shot experimental client. No connection on opening or in the background.</summary>
+/// <summary>Credentials and last read retained only by the running workspace.
+/// Never serialized, logged, or shared between application processes.</summary>
+internal sealed class MinecraftCompanionSession
+{
+    internal int Port { get; set; } = 37613;
+    internal string Token { get; set; } = "";
+    internal CompanionSnapshot? Snapshot { get; set; }
+}
+
+/// <summary>Explicit local pairing; one refresh on reopening a known pairing, no background polling.</summary>
 internal sealed class MinecraftCompanionDialog : Form
 {
     private readonly NumericUpDown _port = new() { Minimum = 1024, Maximum = 65535, Value = 37613, Width = 90 };
@@ -39,9 +48,14 @@ internal sealed class MinecraftCompanionDialog : Form
     };
     private CancellationTokenSource? _pending;
     private CompanionSnapshot? _snapshot;
+    private readonly MinecraftCompanionSession _session;
 
-    public MinecraftCompanionDialog()
+    public MinecraftCompanionDialog(MinecraftCompanionSession session)
     {
+        _session = session;
+        _port.Value = Math.Clamp(session.Port, 1024, 65535);
+        _token.Text = session.Token;
+        _snapshot = session.Snapshot;
         Text = "G13Reborn — Minecraft companion (experimental client)";
         Size = new Size(1080, 650);
         MinimumSize = new Size(750, 430);
@@ -84,11 +98,13 @@ internal sealed class MinecraftCompanionDialog : Form
         root.Controls.Add(_grid, 0, 6);
         _read.Click += async (_, _) => await ReadAsync();
         _edit.Click += async (_, _) => await EditAsync();
-        _joystick.Click += (_, _) =>
+        _joystick.Click += async (_, _) =>
         {
             if (_pending != null || _snapshot == null) return;
-            using var dialog = new MinecraftJoystickBindingsDialog(_snapshot, (int)_port.Value, _token.Text);
-            dialog.ShowDialog(this);
+            using (var dialog = new MinecraftJoystickBindingsDialog(_snapshot, (int)_port.Value, _token.Text))
+                dialog.ShowDialog(this);
+            // The child may have saved bindings. Refresh before presenting the parent snapshot again.
+            if (!IsDisposed) await ReadAsync();
         };
         _grid.MultiSelect = false;
         _grid.SelectionChanged += (_, _) =>
@@ -117,7 +133,23 @@ internal sealed class MinecraftCompanionDialog : Form
             finally { _rendering = false; }
             Render();
         };
-        FormClosing += (_, _) => { _pending?.Cancel(); _token.Clear(); };
+        Shown += async (_, _) =>
+        {
+            if (_token.Text.Length == 64 && _token.Text.All(Uri.IsHexDigit))
+            {
+                if (_snapshot != null) Render();
+                await ReadAsync();
+            }
+        };
+        FormClosing += (_, _) =>
+        {
+            _session.Port = (int)_port.Value;
+            _session.Token = _token.Text;
+            // A cancelled request may have changed bindings; never retain an uncertain snapshot.
+            _session.Snapshot = _pending == null ? _snapshot : null;
+            _pending?.Cancel();
+            _token.Clear();
+        };
     }
 
     private void ResetPairing()
@@ -331,7 +363,7 @@ internal sealed class MinecraftCompanionDialog : Form
                     ? "Invalid JSON returned by companion." :
                     ex is System.Net.Http.HttpRequestException || ex is IOException
                     ? "Could not read the local companion. Check that it is running on the entered port."
-                    : ex.Message);
+                    : ex.Message) + " If Minecraft or local pairing has restarted, enter the new port and token. Otherwise retry Read live actions.";
             }
         }
         finally

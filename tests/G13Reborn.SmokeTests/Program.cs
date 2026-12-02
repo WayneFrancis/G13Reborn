@@ -2464,3 +2464,30 @@ try
     Check(joystickInvalid, "Unknown mode rejected");
 }
 finally { Directory.Delete(joystickTestRoot, recursive: true); }
+
+
+// Physical assignment allocation never replaces an existing Minecraft action.
+var physicalFile = new JoystickBindingFile("unused", "device\tvJoy Device\tguid\t32\t2\t0", "vJoy Device", 32,
+    Array.Empty<byte>(), new Dictionary<int, JoystickAssignment> { [1] = new("key.inventory", JoystickInputMode.Auto) });
+var physicalExisting = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.inventory", JoystickInputMode.Auto),
+    7, new HashSet<int> { 1, 2 });
+Check(physicalExisting.Button == 1 && !physicalExisting.NeedsCompanionSave && physicalExisting.SharedRoute,
+    "Existing action reused with shared-route warning");
+var physicalNew = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Hold),
+    7, new HashSet<int> { 2 });
+Check(physicalNew.Button == 7 && physicalNew.NeedsCompanionSave && physicalNew.Assignments[1].Id == "key.inventory" &&
+    !physicalFile.Assignments.ContainsKey(7), "Preferred free route allocated without mutating original");
+var physicalFallback = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Auto),
+    2, new HashSet<int> { 2 });
+Check(physicalFallback.Button == 3, "Reserved and existing buttons skipped");
+bool physicalModeRejected = false, physicalFullRejected = false;
+try { MinecraftPhysicalAssignment.Plan(physicalFile, new("key.inventory", JoystickInputMode.Hold), null, new HashSet<int>()); }
+catch (InvalidOperationException) { physicalModeRejected = true; }
+try { MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Auto), null,
+    Enumerable.Range(1, 32).ToHashSet()); }
+catch (InvalidOperationException) { physicalFullRejected = true; }
+Check(physicalModeRejected && physicalFullRejected, "Mode conflicts and exhausted routes fail without overwriting");
+var physicalProfiles = new[] { MappingProfile.CreateDefault("A"), MappingProfile.CreateDefault("B") };
+Check(MinecraftPhysicalAssignment.Reserved(physicalProfiles, "A", 1, 0).Contains(1) &&
+    !MinecraftPhysicalAssignment.Reserved(physicalProfiles.Take(1), "A", 1, 0).Contains(1),
+    "Other profiles reserve routes; selected physical mapping excluded");

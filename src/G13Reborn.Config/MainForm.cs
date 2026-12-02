@@ -16,6 +16,7 @@ public sealed class MainForm : Form
     private readonly Button _deleteProfile = new() { Text = "Delete", AutoSize = true };
     private readonly Button _saveProfile = new() { Text = "Save profile", AutoSize = true };
     private readonly Button _editMacros = new() { Text = "Edit macros...", AutoSize = true };
+    private readonly Button _minecraftAction = new() { Text = "Assign Minecraft action...", AutoSize = true };
     private readonly CheckBox _autoSwitch = new() { Text = "Auto-switch by foreground app", AutoSize = true };
     private readonly TextBox _associatedExecutables = new()
     {
@@ -220,7 +221,7 @@ public sealed class MainForm : Form
         _editLayer.SelectedIndex = 0;
         layersBar.Controls.AddRange(new Control[]
         {
-            _enableLayers, TextLabel("Edit mapping layer"), _editLayer,
+            _enableLayers, TextLabel("Edit mapping layer"), _editLayer, _minecraftAction,
             TextLabel("M keys select a layer when forwarding; active G-keys are released on switch.")
         });
         root.Controls.Add(layersBar, 0, 4);
@@ -292,6 +293,7 @@ public sealed class MainForm : Form
         _deleteProfile.Click += (_, _) => DeleteProfile();
         _saveProfile.Click += (_, _) => SaveCurrentProfile();
         _editMacros.Click += (_, _) => EditMacrosClicked();
+        _minecraftAction.Click += (_, _) => AssignMinecraftAction();
         _refresh.Click += (_, _) => RefreshDevices();
         _hardware.Click += (_, _) =>
         {
@@ -717,6 +719,54 @@ public sealed class MainForm : Form
         if (_loading || _running) return;
         _dirty = true;
         _status.Text = $"Profile '{_currentName}' has unsaved changes.";
+    }
+
+    private void AssignMinecraftAction()
+    {
+        if (_running || _startingForwarding || _stoppingForwarding) return;
+        if (_grid.CurrentRow?.Tag is not int bit) return;
+        if (_enableLayers.Checked && G13MappingLayers.SelectorBits.Contains(bit))
+        {
+            MessageBox.Show(this, "That control is reserved for layer selection.");
+            return;
+        }
+        if (!_vJoyEnabled.Checked)
+        {
+            MessageBox.Show(this, "Enable virtual joystick output first.");
+            return;
+        }
+        if (_minecraftSession.Token.Length != 64 || !_minecraftSession.Token.All(Uri.IsHexDigit))
+        {
+            MessageBox.Show(this, "Pair with Minecraft through Minecraft companion... first.");
+            return;
+        }
+        CaptureLayerGrid();
+        if (_dirty)
+        {
+            if (MessageBox.Show(this, "Save existing profile changes before assigning a Minecraft action?",
+                "Save current profile", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes || !SaveCurrentProfile()) return;
+        }
+        int layer = _editingLayer;
+        var old = _pendingLayerMaps[layer].GetValueOrDefault(bit) ?? new ButtonAction();
+        int? preferred = old.Kind == MappingKind.VJoyButton && int.TryParse(old.Parameter, out int n) ? n : null;
+        var reserved = MinecraftPhysicalAssignment.Reserved(_document.Profiles, _currentName, layer, bit);
+        string control = G13ButtonMappings.PhysicalButtons.First(x => x.Bit == bit).Name;
+        using var dialog = new MinecraftPhysicalAssignmentDialog(_minecraftSession,
+            $"{_currentName} / M{layer} / {control}", $"{old.Kind} {old.Parameter}", preferred, reserved);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultButton is not int button) return;
+        _pendingLayerMaps[layer][bit] = new ButtonAction { Kind = MappingKind.VJoyButton,
+            Parameter = button.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        LoadLayerGrid();
+        MarkDirty();
+        if (SaveCurrentProfile())
+            _status.Text = $"{control} → {dialog.ResultAction} (vJoy {button}). Profile saved. Start forwarding; arm saved bindings if needed.";
+        else
+        {
+            _status.Text = "Minecraft assignment verified; G13 profile save failed. Local change remains staged.";
+            MessageBox.Show(this, "Minecraft bindings were verified, but the G13 profile could not be saved. The local change remains staged; retry Save profile. No automatic rollback was attempted.",
+                "Partial assignment", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void EditMacrosClicked()
@@ -1827,6 +1877,7 @@ public sealed class MainForm : Form
         _deleteProfile.Enabled = editable && _document.Profiles.Count > 1;
         _saveProfile.Enabled = editable;
         _editMacros.Enabled = editable;
+        _minecraftAction.Enabled = editable;
         _hardware.Enabled = editable;
         _autoSwitch.Enabled = editable;
         _associatedExecutables.Enabled = editable;

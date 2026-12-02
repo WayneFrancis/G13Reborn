@@ -10,7 +10,7 @@ import java.nio.ByteBuffer;
 import java.util.*;
 
 /** Multiple independent, targeted one-click bindings. Session only; explicit arm
- * for each private singleplayer world. Narrow vanilla held and inventory adapters. */
+ * for each private singleplayer world. Only binding plans are persisted. */
 final class MultiClickTrial {
     private static final class Binding {
         final int button;
@@ -43,8 +43,7 @@ final class MultiClickTrial {
         return mapping == null ? "missing" : kind(mc, mapping).name().toLowerCase(Locale.ROOT);
     }
 
-    private JoystickObservation.Identity device, draftDevice;
-    private Map<Integer, String> draft = Map.of();
+    private JoystickObservation.Identity device;
     private final List<Binding> bindings = new ArrayList<>();
     private final List<Binding> pending = new ArrayList<>();
     private ClientLevel world;
@@ -68,8 +67,30 @@ final class MultiClickTrial {
         return out.toString();
     }
 
-    Map<Integer, String> draftFor(JoystickObservation.Identity identity) {
-        return identity.equals(draftDevice) ? new TreeMap<>(draft) : new TreeMap<>();
+    private static JoystickBindingStore store(JoystickObservation.Identity identity) {
+        return new JoystickBindingStore(Minecraft.getInstance().gameDirectory.toPath(), identity);
+    }
+
+    Map<Integer, String> draftFor(JoystickObservation.Identity identity) throws java.io.IOException {
+        return store(identity).load();
+    }
+
+    boolean saveDraft(JoystickObservation.Identity identity, Map<Integer, String> assignments) {
+        Minecraft mc = Minecraft.getInstance();
+        if (armed() || mc.level != null || mc.getConnection() != null) {
+            status = "Not saved: stop the trial and disconnect first.";
+            return false;
+        }
+        try {
+            if (InventoryButtonTrial.uniqueSlot(identity) != identity.slot())
+                throw new IllegalArgumentException("Select a unique readable joystick.");
+            store(identity).save(assignments);
+            status = "Saved " + assignments.size() + " bindings. Not armed.";
+            return true;
+        } catch (java.io.IOException | RuntimeException e) {
+            status = "Not saved: " + e.getMessage();
+            return false;
+        }
     }
 
     boolean arm(JoystickObservation.Identity identity, Map<Integer, String> assignments) {
@@ -91,17 +112,17 @@ final class MultiClickTrial {
                     throw new IllegalArgumentException("Missing, ambiguous or unsupported action: " + e.getValue());
                 next.add(new Binding(e.getKey(), e.getValue(), mapping, kind(mc, mapping)));
             }
-            // All-or-nothing arm; no changes to the previous saved draft on failure.
+            // Validate all mappings before saving; do not arm if saving fails.
+            store(identity).save(plan);
             bindings.clear();
             bindings.addAll(next);
             pending.clear();
-            device = draftDevice = identity;
-            draft = plan;
+            device = identity;
             world = null;
             previousScreen = null;
-            status = "Armed " + bindings.size() + " bindings. Enter a private singleplayer world.";
+            status = "Saved and armed " + bindings.size() + " bindings. Enter a private singleplayer world.";
             return true;
-        } catch (RuntimeException e) {
+        } catch (java.io.IOException | RuntimeException e) {
             status = "Not armed: " + e.getMessage();
             return false;
         }

@@ -77,3 +77,8 @@ Replace 0.11.0 with only 0.12.0. In Multiple assignments... set raw button 1 Inv
 ## 0.13.0 movement trial
 
 Install only 0.13.0. Repeat the five-button configuration from 0.12.0: 1 Inventory, 32 Drop item, 5 Jump, 6 Sneak, 7 Forward. Movement rows should show hold. Test hold/release, forward+sneak and forward+jump, keyboard overlap. Use a disposable item for drop tests. Back/left/right/sprint are now hold too. Copy report after leaving world if failure, including concrete mapping class, raw presses and held ticks. New ToggleKeyMapping mixin is version-pinned to NeoForge 21.1.266; revert to 0.12.0 and provide crash report if startup fails.
+
+
+## 0.14.0 persistent bindings
+
+Install only 0.14.0 (includes 0.13.0 movement fixes). Multiple assignments... loads saved assignments for selected unique device model. Save bindings without activating; Save + arm saves validated plan and arms explicitly. After restart, reopen editor and verify same assignments, inactive until arm. Files in instance config/g13reborn-joystick-bindings/; slot-independent fingerprint; corrupt files retained, do not silently replace. Cancel discards unsaved changes; empty Save clears. Prior releases kept mappings only in memory. Test restart and 5-button movement setup.

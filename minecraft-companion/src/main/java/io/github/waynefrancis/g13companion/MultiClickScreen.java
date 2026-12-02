@@ -19,7 +19,8 @@ final class MultiClickScreen extends Screen {
     private final List<Button> rows = new ArrayList<>();
     private int selected = 1, page;
     private boolean capturing;
-    private Button previous, next, choose, remove, captureButton, arm;
+    private Button previous, next, choose, remove, captureButton, arm, save;
+    private boolean loadFailed;
     private String message = "";
 
     MultiClickScreen(Screen parent, InventoryButtonTrial controller, JoystickObservation.Identity device) {
@@ -28,7 +29,14 @@ final class MultiClickScreen extends Screen {
         this.controller = controller;
         this.device = device;
         this.limit = Math.min(ClickAssignmentPlan.MAX_BUTTONS, device.buttons());
-        this.draft = controller.multi().draftFor(device);
+        this.draft = new TreeMap<>();
+        try {
+            draft.putAll(controller.multi().draftFor(device));
+            message = "Loaded " + draft.size() + " saved bindings. Not armed.";
+        } catch (java.io.IOException | RuntimeException e) {
+            loadFailed = true;
+            message = "Load failed; original file retained: " + e.getMessage();
+        }
     }
 
     @Override protected void init() {
@@ -69,12 +77,16 @@ final class MultiClickScreen extends Screen {
         remove = addRenderableWidget(Button.builder(Component.literal("Remove assignment"), b -> {
             draft.remove(selected); message = "Draft assignment removed."; refresh();
         }).bounds(c + 3, height - 66, 147, 20).build());
-        arm = addRenderableWidget(Button.builder(Component.literal("Arm local trial"), b -> {
+        save = addRenderableWidget(Button.builder(Component.literal("Save bindings"), b -> {
+            controller.multi().saveDraft(device, draft);
+            message = controller.multi().status();
+        }).bounds(c - 150, height - 24, 100, 20).build());
+        arm = addRenderableWidget(Button.builder(Component.literal("Save and arm"), b -> {
             if (controller.armMultiple(device, draft)) onClose();
             else message = controller.status();
-        }).bounds(c - 150, height - 24, 190, 20).build());
+        }).bounds(c - 47, height - 24, 120, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
-            .bounds(c + 43, height - 24, 107, 20).build());
+            .bounds(c + 76, height - 24, 74, 20).build());
         if (selected > limit) selected = Math.max(1, limit);
         page = (selected - 1) / rows.size();
         refresh();
@@ -94,12 +106,13 @@ final class MultiClickScreen extends Screen {
         }
         previous.active = page > 0;
         next.active = page + 1 < pages;
-        captureButton.active = limit > 0;
+        captureButton.active = limit > 0 && !loadFailed;
         captureButton.setMessage(Component.literal(capturing ? "Cancel capture" : "Capture button"));
-        choose.active = limit > 0 && !capturing;
-        remove.active = !capturing && draft.containsKey(selected);
-        arm.active = !capturing && !draft.isEmpty();
-        arm.setMessage(Component.literal("Arm " + draft.size() + " local assignment(s)"));
+        choose.active = limit > 0 && !capturing && !loadFailed;
+        remove.active = !capturing && !loadFailed && draft.containsKey(selected);
+        save.active = !capturing && !loadFailed;
+        arm.active = !capturing && !loadFailed && !draft.isEmpty();
+        arm.setMessage(Component.literal("Save + arm (" + draft.size() + ")"));
     }
 
     @Override public void tick() {

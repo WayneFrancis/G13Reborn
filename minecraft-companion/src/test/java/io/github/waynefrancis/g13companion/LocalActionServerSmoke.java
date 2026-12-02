@@ -89,6 +89,38 @@ public final class LocalActionServerSmoke {
         check(holdGate.sample(true, true), "Held input resumes after new neutral");
         holdGate.reset();
         check(!holdGate.sample(true, true), "Reset suppresses held input");
+        var storeDir = java.nio.file.Files.createTempDirectory("g13-bindings-smoke");
+        try {
+            var id1 = new JoystickObservation.Identity(1, "vJoy Device", "test-guid", 32, 9, 0);
+            var id2 = new JoystickObservation.Identity(7, "vJoy Device", "test-guid", 32, 9, 0);
+            var other = new JoystickObservation.Identity(1, "Other", "test-guid", 32, 9, 0);
+            var store = new JoystickBindingStore(storeDir, id1);
+            var moved = new JoystickBindingStore(storeDir, id2);
+            check(store.load().isEmpty(), "Missing binding file loads empty");
+            store.save(java.util.Map.of(1, "key.inventory", 32, "key.drop", 5, "key.jump"));
+            check(moved.path().equals(store.path()) && moved.load().equals(java.util.Map.of(
+                1, "key.inventory", 32, "key.drop", 5, "key.jump")), "Binding roundtrip ignores temporary slot");
+            check(new JoystickBindingStore(storeDir, other).load().isEmpty(), "Different model isolated");
+            String savedText = java.nio.file.Files.readString(store.path());
+            check(!savedText.contains("armed"), "No runtime arm state saved");
+            store.save(java.util.Map.of());
+            check(store.load().isEmpty(), "Explicitly clearing saved bindings");
+            java.nio.file.Files.writeString(store.path(), "corrupt");
+            boolean badFile = false;
+            try { store.save(java.util.Map.of(1, "key.inventory")); }
+            catch (java.io.IOException e) { badFile = true; }
+            check(badFile && java.nio.file.Files.readString(store.path()).equals("corrupt"),
+                "Corrupt file preserved on save");
+            java.nio.file.Files.writeString(store.path(), savedText + "1\tkey.other\n");
+            boolean duplicateFile = false;
+            try { store.load(); } catch (java.io.IOException e) { duplicateFile = true; }
+            check(duplicateFile, "Duplicate button file rejected");
+        } finally {
+            try (var files = java.nio.file.Files.walk(storeDir)) {
+                for (var path : files.sorted(java.util.Comparator.reverseOrder()).toList())
+                    java.nio.file.Files.deleteIfExists(path);
+            }
+        }
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

@@ -35,7 +35,7 @@ public final class CompanionMod {
         container.registerExtensionPoint(IConfigScreenFactory.class,
             (mc, parent) -> new PairingScreen(parent, this));
         NeoForge.EVENT_BUS.addListener(this::shutdown);
-        NeoForge.EVENT_BUS.addListener(this::clientPreTick);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, this::clientPreTick);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::clientTick);
     }
 

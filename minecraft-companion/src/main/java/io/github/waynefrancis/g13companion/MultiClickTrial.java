@@ -36,6 +36,7 @@ final class MultiClickTrial {
             mapping == mc.options.keyJump || mapping == mc.options.keyShift ||
             mapping == mc.options.keySprint) return Kind.HOLD;
         if (mapping == mc.options.keyInventory) return Kind.INVENTORY;
+        if (ModActionPolicy.autoHold(mapping.getName())) return Kind.HOLD;
         return Kind.CLICK;
     }
 
@@ -113,6 +114,7 @@ final class MultiClickTrial {
         for (Binding b : bindings)
             out.append("Button ").append(b.button).append(" | ").append(b.id)
                 .append(" | mode: ").append(b.kind)
+                .append(ModActionPolicy.eventClick(b.id) && b.kind == Kind.CLICK ? " | dispatch: Iron Jetpacks adapter" : "")
                 .append(" | mapping class: ").append(b.mapping.getClass().getName())
                 .append(" | raw presses: ").append(b.rawPresses)
                 .append(" | held ticks: ").append(b.heldTicks)
@@ -299,10 +301,18 @@ final class MultiClickTrial {
                     if (b.mapping.clickCount != 0 || b.mapping.isDown()) {
                         b.skipped++; continue;
                     }
+                    if (ModActionPolicy.eventClick(b.id)) {
+                        // Invoke only the existing mod handler, not a fabricated
+                        // keyboard event on the global event bus.
+                        if (IronJetpacksClickAdapter.dispatch(mc, b.mapping)) b.cleared++;
+                        else b.skipped++;
+                        continue;
+                    }
                     b.mapping.clickCount++;
                     pending.add(b);
                 } catch (RuntimeException e) {
-                    b.disabled = "mapping query failed: " + e.getClass().getSimpleName();
+                    b.disabled = "dispatch failed: " + e.getClass().getSimpleName() +
+                        (e.getMessage() == null ? "" : ": " + e.getMessage());
                     b.holdGate.reset();
                     HeldInputOverlay.clear();
                 }

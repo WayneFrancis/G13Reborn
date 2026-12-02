@@ -20,6 +20,15 @@ public final class LocalActionServerSmoke {
             "Release tracked independently of seen press");
         observation.reset();
         check(observation.seen().isEmpty() && observation.released().isEmpty(), "Reset observation history");
+        check(ModActionPolicy.autoHold("keybind.ironjetpacks.ascend") &&
+            ModActionPolicy.autoHold("keybind.ironjetpacks.descend") &&
+            !ModActionPolicy.autoHold("keybind.ironjetpacks.hover"),
+            "Known dedicated flight controls default to Hold");
+        check(ModActionPolicy.eventClick("keybind.ironjetpacks.hover") &&
+            ModActionPolicy.eventClick("keybind.ironjetpacks.engine") &&
+            !ModActionPolicy.eventClick("key.inventory") &&
+            !ModActionPolicy.eventClick("keybind.ironjetpacks.descend"),
+            "Narrow event adapter allowlist excludes ordinary and held actions");
         var gate = new NeutralPressGate();
         check(!gate.sample(true, true), "Held at arm does not dispatch");
         check(!gate.sample(true, false) && gate.sample(true, true) && !gate.sample(true, true),

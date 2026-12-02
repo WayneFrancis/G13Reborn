@@ -56,6 +56,27 @@ public final class LocalActionServerSmoke {
         tracker.remember(screen);
         tracker.clear();
         check(!tracker.owns(screen), "Explicit clear invalidates ownership");
+        var draftPlan = new java.util.TreeMap<Integer, String>();
+        draftPlan.put(32, "key.map"); draftPlan.put(1, "key.camera");
+        var validatedPlan = ClickAssignmentPlan.validate(draftPlan, 32);
+        check(validatedPlan.firstKey() == 1 && validatedPlan.lastKey() == 32,
+            "Multiple button assignment boundaries and deterministic order");
+        draftPlan.clear();
+        check(validatedPlan.size() == 2, "Armed plan independent of draft edits");
+        boolean duplicateRejected = false;
+        try { ClickAssignmentPlan.validate(java.util.Map.of(1, "key.map", 32, "key.map"), 32); }
+        catch (IllegalArgumentException e) { duplicateRejected = true; }
+        check(duplicateRejected, "Reject duplicate target mapping");
+        boolean rangeRejected = false;
+        try { ClickAssignmentPlan.validate(java.util.Map.of(32, "key.map"), 8); }
+        catch (IllegalArgumentException e) { rangeRejected = true; }
+        check(rangeRejected, "Reject unavailable button");
+        var gateA = new NeutralPressGate();
+        var gateB = new NeutralPressGate();
+        gateA.sample(true, false); gateB.sample(true, false);
+        check(gateA.sample(true, true) && gateB.sample(true, true) &&
+            !gateA.sample(true, true) && !gateB.sample(true, true),
+            "Independent simultaneous rising edges do not repeat");
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {

@@ -17,6 +17,8 @@ import java.nio.ByteBuffer;
  * No keyboard injection, binding changes, held action or persistence. */
 final class InventoryButtonTrial {
     private final NeutralPressGate gate = new NeutralPressGate();
+    private final MultiClickTrial multi = new MultiClickTrial();
+    private boolean multiSelected;
     private JoystickObservation.Identity device;
     private int button;
     private ClientLevel world;
@@ -33,11 +35,21 @@ final class InventoryButtonTrial {
     private int opened, closed;
     private String status = "Not armed.";
 
-    boolean armed() { return device != null; }
-    String status() { return status; }
+    boolean armed() { return device != null || multi.armed(); }
+    String status() { return multiSelected ? multi.status() : status; }
+    String report() { return multiSelected ? multi.report() : status; }
+    MultiClickTrial multi() { return multi; }
+
+    boolean armMultiple(JoystickObservation.Identity identity, java.util.Map<Integer, String> assignments) {
+        if (device != null) return false;
+        multiSelected = true;
+        return multi.arm(identity, assignments);
+    }
 
     boolean arm(JoystickObservation.Identity identity, int oneBasedButton, Mode mode, String actionId) {
         Minecraft mc = Minecraft.getInstance();
+        if (armed()) return false;
+        multiSelected = false;
         if (mc.level != null || mc.getConnection() != null ||
             identity == null || identity.buttons() < oneBasedButton || oneBasedButton < 1 ||
             identity.guid().isBlank() || identity.guid().equals("(unknown)") ||
@@ -71,6 +83,7 @@ final class InventoryButtonTrial {
     }
 
     void cancel(String reason) {
+        if (multiSelected) { multi.cancel(reason); return; }
         if (pendingClick != null) {
             if (pendingClick.clickCount > 0) pendingClick.clickCount--;
             pendingClick = null;
@@ -125,6 +138,7 @@ final class InventoryButtonTrial {
     // Queue only the selected mapping at tick start. Never route by its
     // keyboard key or call the static KeyMapping.click(key).
     void preTick(Minecraft mc) {
+        if (multiSelected) { multi.preTick(mc); return; }
         if (pendingClick != null) {
             cancel("Trial cancelled: previous tick did not complete.");
             return;
@@ -133,6 +147,7 @@ final class InventoryButtonTrial {
     }
 
     void postTick(Minecraft mc) {
+        if (multiSelected) { multi.postTick(mc); return; }
         if (pendingClick != null) {
             var mapping = pendingClick;
             pendingClick = null;

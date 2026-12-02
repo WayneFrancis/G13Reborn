@@ -22,7 +22,7 @@ final class JoystickDiagnosticsScreen extends Screen {
     private int detected;
     private int selected = -1;
     private String status = "";
-    private Button previous, next, reset, copy, arm, cancelTrial;
+    private Button previous, next, reset, copy, arm, cancelTrial, multiple;
 
     JoystickDiagnosticsScreen(Screen parent, InventoryButtonTrial trial) {
         super(Component.literal("Joystick diagnostics / action trial"));
@@ -52,8 +52,12 @@ final class JoystickDiagnosticsScreen extends Screen {
         cancelTrial = addRenderableWidget(Button.builder(Component.literal("Cancel trial"), b -> {
             trial.cancel("Trial cancelled by user.");
         }).bounds(width / 2 + 28, height - 48, 127, 20).build());
+        multiple = addRenderableWidget(Button.builder(Component.literal("Multiple assignments..."), b -> {
+            var o = observations.get(selected);
+            if (o != null) minecraft.setScreen(new MultiClickScreen(this, trial, o.identity()));
+        }).bounds(width / 2 - 155, height - 24, 180, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-            .bounds(width / 2 - 75, height - 24, 150, 20).build());
+            .bounds(width / 2 + 28, height - 24, 127, 20).build());
         poll();
     }
 
@@ -118,6 +122,7 @@ final class JoystickDiagnosticsScreen extends Screen {
         reset.active = !observations.isEmpty();
         copy.active = true;
         arm.active = !trial.armed() && observations.containsKey(selected) && minecraft.level == null && minecraft.getConnection() == null;
+        multiple.active = arm.active && observations.get(selected).identity().buttons() > 0;
         cancelTrial.active = trial.armed();
     }
 
@@ -153,7 +158,7 @@ final class JoystickDiagnosticsScreen extends Screen {
             out.append("Current axes: ").append(axesText.get(slot)).append('\n');
         }
         if (!status.isEmpty()) out.append("\nStatus: ").append(status).append('\n');
-        out.append("Inventory trial: ").append(trial.status()).append('\n');
+        out.append("Action trial: ").append(trial.report()).append('\n');
         return out.toString();
     }
 

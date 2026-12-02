@@ -62,3 +62,8 @@ Replace 0.8.0 with only 0.9.0. In diagnostics select vJoy, Configure action tria
 ## 0.10.0 screen-toggle test
 
 Install only 0.10.0. Select vJoy, Configure action trial..., capture button 32, select Mode: registered screen toggle, choose JourneyMap's fullscreen map action and arm. In private local test world open map with joystick, release, press again; it should close via the screen's own onClose. Repeat and confirm J still works. Other GUI screens are not eligible; a map opened using J is not owned by the trial. Copy report after exiting for last observed screen class and open/close counts. If the screen did not appear in the click tick or has a special close handler, the trial may not close it; do not force a screen transition. No general GUI input or multiplayer.
+
+
+## 0.11.0 multiple assignments
+
+Install only 0.11.0. Select vJoy Device in diagnostics, Multiple assignments..., select or capture a raw button, choose its registered action, repeat for other buttons, and arm the local trial. Test several harmless click actions in a disposable private singleplayer world, including concurrent presses, keyboard coexistence and menu suppression. Use J to close JourneyMap. Copy report after leaving the world for per-binding queue-cleared/skipped/disabled counts. Last armed plan available in memory for same device; no disk persistence, held controls, multiplayer, or desktop integration. Unconsumed clicks disable only affected bindings.

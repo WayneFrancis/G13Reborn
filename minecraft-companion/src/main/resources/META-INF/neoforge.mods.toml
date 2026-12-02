@@ -4,7 +4,7 @@ loaderVersion="[4,)"
 license="Not specified"
 [[mods]]
 modId="g13companion"
-version="0.10.0"
+version="0.11.0"
 displayName="G13Reborn Minecraft Companion"
 description='''Experimental opt-in local action enumeration and restricted single-key editing for G13Reborn.'''
 [[dependencies.g13companion]]

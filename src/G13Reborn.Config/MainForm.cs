@@ -991,14 +991,15 @@ public sealed class MainForm : Form
         {
             lock (_gate)
             {
-                if (!_running || _lastReport is not { } report || _activeProfile is not { } profile || _vJoy is null)
+                if (!_running || _lastReport is not { } report || _activeProfile is not { } profile)
                     return null;
                 var mapped = ThumbstickMapper.Map(report.X, report.Y, profile.DeadzonePercent / 100.0,
                     profile.InvertY, profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
                 return new ThumbstickMonitorSample(profile.Name, report.X, report.Y, mapped.X, mapped.Y,
                     profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
             }
-        });
+        }, monitoring ? null : (_devices.SelectedItem as DeviceChoice)?.Info,
+            (double)_deadzone.Value / 100, _invertY.Checked);
         if (dialog.ShowDialog(this) == DialogResult.OK && !monitoring)
         {
             _thumbstickSensitivity = dialog.Sensitivity;

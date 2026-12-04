@@ -682,3 +682,7 @@ All eight user acceptance tests passed. Added desktop profile sensitivity (25–
 ## Thumbstick response acceptance and monitor flicker fix
 
 User confirms all nine acceptance tests passed for the thumbstick settings, response curves, sensitivity, live monitor, profile persistence/isolation, and existing Minecraft assignments. Subsequently reports substantial graphics pane flicker. Switched the graph panel to buffered user painting with background and foreground painted together, fixed the status row height to avoid per-sample relayout, and skip invalidation when the sampled record is unchanged. Keep 50 ms monitor interval and actual forwarding unchanged. No companion update. Visual confirmation pending. Digital WASD and disabled thumbstick output modes deferred to the next change to isolate the repaint fix. Main untouched.
+
+## Desktop usability follow-up
+
+User confirms monitor flicker fixed. Added separate persisted monitor/settings window placement, read-only G13 test while forwarding stopped (no vJoy acquisition or keyboard/mouse output, current staged response settings), and encrypted current-user DPAPI storage of last verified loopback pairing port/token with Forget pairing. Restored credentials are used for explicit refresh/reopen; no auto-arm, token changes on Minecraft listener restart still require new pairing. Companion 0.21.0 unchanged. Runtime and CI pending. Digital modes deferred. Main untouched.

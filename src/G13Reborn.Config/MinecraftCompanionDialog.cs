@@ -1,12 +1,16 @@
 namespace G13Reborn.Config;
 
-/// <summary>Credentials and last read retained only by the running workspace.
-/// Never serialized, logged, or shared between application processes.</summary>
+/// <summary>Local credentials are encrypted for the Windows user; snapshots are memory-only.</summary>
 internal sealed class MinecraftCompanionSession
 {
     internal int Port { get; set; } = 37613;
     internal string Token { get; set; } = "";
     internal CompanionSnapshot? Snapshot { get; set; }
+    internal MinecraftCompanionSession()
+    {
+        var saved = MinecraftPairingStore.Load();
+        if (saved is { } value) { Port = value.Port; Token = value.Token; }
+    }
 }
 
 /// <summary>Explicit local pairing; one refresh on reopening a known pairing, no background polling.</summary>
@@ -15,6 +19,7 @@ internal sealed class MinecraftCompanionDialog : Form
     private readonly NumericUpDown _port = new() { Minimum = 1024, Maximum = 65535, Value = 37613, Width = 90 };
     private readonly TextBox _token = new() { UseSystemPasswordChar = true, Width = 285, MaxLength = 64,
         PlaceholderText = "64-character pairing token" };
+    private readonly Button _forget = new() { Text = "Forget pairing", AutoSize = true };
     private readonly Button _read = new() { Text = "Read live actions", AutoSize = true };
     private readonly Button _edit = new() { Text = "Change selected binding...", AutoSize = true, Enabled = false };
     private readonly Button _joystick = new() { Text = "Joystick assignments...", AutoSize = true, Enabled = false };
@@ -75,7 +80,7 @@ internal sealed class MinecraftCompanionDialog : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         bar.Controls.AddRange(new Control[] { new Label { Text = "Port", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _port, new Label { Text = "Token", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
-            _token, _read, _edit, _joystick });
+            _token, _read, _forget, _edit, _joystick });
         root.Controls.Add(bar, 0, 1);
         _searchColumn.Items.AddRange(new object[] { "All columns", "Action", "Category", "Input", "Modifier", "Context", "Bound", "Action ID" });
         _searchColumn.SelectedIndex = 0;
@@ -97,6 +102,16 @@ internal sealed class MinecraftCompanionDialog : Form
             column.SortMode = DataGridViewColumnSortMode.Programmatic;
         root.Controls.Add(_grid, 0, 6);
         _read.Click += async (_, _) => await ReadAsync();
+        _forget.Click += (_, _) =>
+        {
+            if (_pending != null) return;
+            try { MinecraftPairingStore.Forget(); }
+            catch (Exception) { _status.Text = "Could not remove saved pairing."; return; }
+            _session.Token = "";
+            _session.Snapshot = null;
+            _token.Clear();
+            _status.Text = "Saved pairing forgotten.";
+        };
         _edit.Click += async (_, _) => await EditAsync();
         _joystick.Click += async (_, _) =>
         {
@@ -353,6 +368,8 @@ internal sealed class MinecraftCompanionDialog : Form
             if (cts.IsCancellationRequested || IsDisposed) return;
             _snapshot = snapshot;
             Render();
+            try { MinecraftPairingStore.Save((int)_port.Value, _token.Text); }
+            catch (Exception) { _status.Text += " | Could not remember pairing on disk."; }
         }
         catch (Exception ex)
         {

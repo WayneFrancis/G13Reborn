@@ -1,4 +1,6 @@
 using G13Reborn.VirtualController;
+using G13Reborn.Device;
+using G13Reborn.Device.Hid;
 
 namespace G13Reborn.Config;
 
@@ -27,18 +29,30 @@ internal sealed class ThumbstickSettingsDialog : Form
     private readonly Func<ThumbstickMonitorSample?> _read;
     private readonly bool _monitoring;
     private ThumbstickMonitorSample? _sample;
+    private readonly G13DeviceInfo? _testDevice;
+    private readonly double _deadzone;
+    private readonly bool _invertY;
+    private G13InputReader? _testReader;
+    private CancellationTokenSource? _testCancel;
+    private G13InputReport? _testReport;
+    private string? _testError;
 
     internal int Sensitivity => (int)_sensitivity.Value;
     internal double CurveExponent => (double)_exponent.Value;
 
-    internal ThumbstickSettingsDialog(int sensitivity, double exponent, bool monitoring, Func<ThumbstickMonitorSample?> read)
+    internal ThumbstickSettingsDialog(int sensitivity, double exponent, bool monitoring, Func<ThumbstickMonitorSample?> read, G13DeviceInfo? testDevice = null,
+        double deadzone = .10, bool invertY = false)
     {
         _monitoring = monitoring;
         _read = read;
+        _testDevice = testDevice;
+        _deadzone = deadzone;
+        _invertY = invertY;
         Text = monitoring ? "Thumbstick — live monitor" : "Thumbstick — profile settings";
         Size = new Size(700, 480);
         MinimumSize = new Size(570, 380);
         StartPosition = FormStartPosition.CenterParent;
+        WindowPlacement.Attach(this, monitoring ? "thumbstick-monitor" : "thumbstick-settings");
         _sensitivity.Value = sensitivity;
         _exponent.Value = (decimal)exponent;
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(10) };
@@ -59,7 +73,7 @@ internal sealed class ThumbstickSettingsDialog : Form
         _sensitivity.Enabled = _exponent.Enabled = !monitoring;
         root.Controls.Add(controls, 0, 0);
         _status.Text = monitoring ? "Waiting for forwarded vJoy sample..." :
-            "Curve is applied after deadzone. Below 100% limits maximum output; above 100% saturates early.";
+            "Read-only test: no keyboard, mouse or vJoy output. Adjust response while moving the stick.";
         root.Controls.Add(_status, 0, 1);
         root.Controls.Add(_graph, 0, 2);
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
@@ -78,28 +92,91 @@ internal sealed class ThumbstickSettingsDialog : Form
         _graph.Paint += (_, e) => Draw(e.Graphics);
         _timer.Tick += (_, _) =>
         {
-            var next = _read();
+            var next = _monitoring ? _read() : ReadTestSample();
             // Records compare by value, so a stationary stick does not trigger paints.
             if (Equals(_sample, next))
             {
-                if (next is null && _status.Text != "No active vJoy sample.")
-                    _status.Text = "No active vJoy sample.";
+                if (next is null)
+                {
+                    string waiting = _monitoring ? "No active vJoy sample." :
+                        Volatile.Read(ref _testError) ?? "Read-only test: waiting for G13 input.";
+                    if (_status.Text != waiting) _status.Text = waiting;
+                }
                 return;
             }
             _sample = next;
             string status;
             if (_sample is { } sample)
             {
-                if (_sensitivity.Value != sample.Sensitivity) _sensitivity.Value = sample.Sensitivity;
-                if (_exponent.Value != (decimal)sample.Exponent) _exponent.Value = (decimal)sample.Exponent;
+                if (_monitoring)
+                {
+                    if (_sensitivity.Value != sample.Sensitivity) _sensitivity.Value = sample.Sensitivity;
+                    if (_exponent.Value != (decimal)sample.Exponent) _exponent.Value = (decimal)sample.Exponent;
+                }
                 status = $"{sample.Profile} | Raw {sample.RawX}, {sample.RawY} | Mapped {sample.X:F2}, {sample.Y:F2}";
             }
-            else status = "No active vJoy sample.";
+            else status = _monitoring ? "No active vJoy sample." :
+                Volatile.Read(ref _testError) ?? "Read-only test: waiting for G13 input.";
             if (_status.Text != status) _status.Text = status;
             _graph.Invalidate();
         };
-        if (monitoring) Shown += (_, _) => _timer.Start();
-        FormClosed += (_, _) => { _timer.Stop(); _timer.Dispose(); };
+        Shown += (_, _) =>
+        {
+            if (!_monitoring) StartReadOnlyTest();
+            _timer.Start();
+        };
+        FormClosed += (_, _) =>
+        {
+            _timer.Stop();
+            _timer.Dispose();
+            _testCancel?.Cancel();
+            _testReader?.Dispose();
+        };
+    }
+
+    private void StartReadOnlyTest()
+    {
+        if (_testDevice is null)
+        {
+            _testError = "No G13 selected. Curve settings can still be edited.";
+            return;
+        }
+        try
+        {
+            var reader = G13InputReader.Open(_testDevice);
+            var cancel = new CancellationTokenSource();
+            _testReader = reader;
+            _testCancel = cancel;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await reader.ReadAsync(bytes =>
+                    {
+                        if (G13InputReport.TryParse(bytes, out var report) && report is not null)
+                            Volatile.Write(ref _testReport, report);
+                    }, cancel.Token);
+                }
+                catch (Exception ex)
+                {
+                    if (!cancel.IsCancellationRequested)
+                    {
+                        Volatile.Write(ref _testError, "G13 read-only test failed: " + ex.Message);
+                        Volatile.Write(ref _testReport, null);
+                    }
+                }
+            });
+        }
+        catch (Exception ex) { _testError = "Cannot open G13 for testing: " + ex.Message; }
+    }
+
+    private ThumbstickMonitorSample? ReadTestSample()
+    {
+        var report = Volatile.Read(ref _testReport);
+        if (report is null) return null;
+        var mapped = ThumbstickMapper.Map(report.X, report.Y, _deadzone, _invertY, Sensitivity, CurveExponent);
+        return new ThumbstickMonitorSample("Read-only preview", report.X, report.Y, mapped.X, mapped.Y,
+            Sensitivity, CurveExponent);
     }
 
     private void Draw(Graphics g)
@@ -132,7 +209,7 @@ internal sealed class ThumbstickSettingsDialog : Form
             g.FillEllipse(raw, cx + radius * rx - 4, cy + radius * ry - 4, 8, 8);
             g.FillEllipse(output, cx + radius * (float)s.X - 5, cy + radius * (float)s.Y - 5, 10, 10);
         }
-        g.DrawString(_monitoring ? "Orange: raw   Blue: mapped" : "Start forwarding for live monitoring", Font, text,
+        g.DrawString("Orange: raw   Blue: mapped", Font, text,
             Math.Max(0, cx - radius), y + side + 5);
     }
 }

@@ -22,10 +22,10 @@ final class JoystickDiagnosticsScreen extends Screen {
     private int detected;
     private int selected = -1;
     private String status = "";
-    private Button previous, next, reset, copy, arm, cancelTrial, multiple;
+    private Button previous, next, reset, copy, cancelTrial;
 
     JoystickDiagnosticsScreen(Screen parent, InventoryButtonTrial trial) {
-        super(Component.literal("Joystick diagnostics / action trial"));
+        super(Component.literal("Joystick diagnostics"));
         this.parent = parent;
         this.trial = trial;
     }
@@ -45,19 +45,11 @@ final class JoystickDiagnosticsScreen extends Screen {
             minecraft.keyboardHandler.setClipboard(report());
             status = "Read-only report copied.";
         }).bounds(x + 234, y, 78, 20).build());
-        arm = addRenderableWidget(Button.builder(Component.literal("Configure action trial..."), b -> {
-            var o = observations.get(selected);
-            if (o != null) minecraft.setScreen(new InventoryTrialScreen(this, trial, o.identity()));
-        }).bounds(width / 2 - 155, height - 48, 180, 20).build());
-        cancelTrial = addRenderableWidget(Button.builder(Component.literal("Cancel trial"), b -> {
-            trial.cancel("Trial cancelled by user.");
-        }).bounds(width / 2 + 28, height - 48, 127, 20).build());
-        multiple = addRenderableWidget(Button.builder(Component.literal("Multiple assignments..."), b -> {
-            var o = observations.get(selected);
-            if (o != null) minecraft.setScreen(new MultiClickScreen(this, trial, o.identity()));
-        }).bounds(width / 2 - 155, height - 24, 180, 20).build());
+        cancelTrial = addRenderableWidget(Button.builder(Component.literal("Disarm"), b -> {
+            trial.cancel("Disarmed from Minecraft diagnostics.");
+        }).bounds(width / 2 - 155, height - 42, 150, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-            .bounds(width / 2 + 28, height - 24, 127, 20).build());
+            .bounds(width / 2 + 5, height - 42, 150, 20).build());
         poll();
     }
 
@@ -121,8 +113,6 @@ final class JoystickDiagnosticsScreen extends Screen {
         previous.active = next.active = observations.size() > 1;
         reset.active = !observations.isEmpty();
         copy.active = true;
-        arm.active = !trial.armed() && observations.containsKey(selected) && minecraft.level == null && minecraft.getConnection() == null;
-        multiple.active = arm.active && observations.get(selected).identity().buttons() > 0;
         cancelTrial.active = trial.armed();
     }
 

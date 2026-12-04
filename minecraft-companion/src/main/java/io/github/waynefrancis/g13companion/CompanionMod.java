@@ -13,6 +13,8 @@ import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 import net.neoforged.neoforge.common.NeoForge;
@@ -37,6 +39,7 @@ public final class CompanionMod {
         NeoForge.EVENT_BUS.addListener(this::shutdown);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, this::clientPreTick);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::clientTick);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::movementInput);
     }
 
     private void shutdown(GameShuttingDownEvent event) { inventoryTrial.cancel("Game shutdown."); stop(); }
@@ -46,6 +49,13 @@ public final class CompanionMod {
         inventoryTrial.preTick(client);
     }
     private void clientTick(ClientTickEvent.Post event) { inventoryTrial.postTick(Minecraft.getInstance()); }
+
+    private void movementInput(MovementInputUpdateEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || event.getEntity() != mc.player) return;
+        AnalogMovementOverlay.merge(event.getInput(), mc.player.isMovingSlowly(),
+            (float)mc.player.getAttributeValue(Attributes.SNEAKING_SPEED));
+    }
 
     InventoryButtonTrial inventoryTrial() { return inventoryTrial; }
 

@@ -307,7 +307,10 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
                 LoadDevice(d, SelectedButton() ?? 1);
             _status.Text = arm ? "Armed and verified. Release buttons before playing." : "Disarmed and verified. Saved bindings retained.";
         }
-        catch (Exception e) { _status.Text = "Activation not verified: " + e.Message; }
+        catch (Exception e)
+        {
+            _status.Text = "Activation not verified: " + e.Message + " — saved bindings were not edited by Arm. Reload live bindings.";
+        }
         finally { _busy = false; UpdateControls(); }
     }
 

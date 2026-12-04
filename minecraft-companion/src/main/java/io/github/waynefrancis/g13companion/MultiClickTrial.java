@@ -64,6 +64,8 @@ final class MultiClickTrial {
     private boolean analogEnabled;
     private final AnalogMovementGate analogGate = new AnalogMovementGate();
     private int analogTicks;
+    private float lastX, lastY;
+    private String analogStatus = "Not sampled";
     boolean analogEnabled() { return analogEnabled; }
     void toggleAnalog() { analogEnabled = !analogEnabled; analogGate.reset(); AnalogMovementOverlay.clear(); }
     private String status = "Multiple actions not armed.";
@@ -118,6 +120,9 @@ final class MultiClickTrial {
         var out = new StringBuilder(status).append('\n')
             .append("Analog movement: ").append(analogEnabled ? "enabled" : "disabled")
             .append(" | active samples: ").append(analogTicks)
+            .append(" | merged movement samples: ").append(AnalogMovementOverlay.mergedSamples())
+            .append(" | last gameplay axes: ").append(lastX).append(", ").append(lastY)
+            .append(" | ").append(analogStatus)
             .append(" | requires neutral: ").append(analogGate.requiresNeutral()).append('\n');
         for (Binding b : bindings)
             out.append("Button ").append(b.button).append(" | ").append(b.id)
@@ -210,6 +215,8 @@ final class MultiClickTrial {
         connection = world == null ? null : mc.getConnection();
         previousScreen = mc.screen;
         analogTicks = 0;
+        AnalogMovementOverlay.resetCounters();
+        analogStatus = "Waiting for gameplay";
         status = "Armed " + bindings.size() + " bindings. Release buttons before gameplay.";
     }
 
@@ -337,15 +344,20 @@ final class MultiClickTrial {
 
     private void sampleAnalog(Minecraft mc, boolean gameplay) {
         if (!analogEnabled || !gameplay || !device.name().equals("vJoy Device") || device.axes() < 2) {
+            // Retain the last gameplay sample/status when a diagnostic screen opens.
             analogGate.reset();
             return;
         }
         var axes = GLFW.glfwGetJoystickAxes(device.slot());
         if (axes == null || axes.remaining() != device.axes()) {
+            analogStatus = "Axis array missing or changed";
             analogGate.reset();
             return;
         }
-        var movement = analogGate.sample(true, axes.get(axes.position()), axes.get(axes.position() + 1));
+        lastX = axes.get(axes.position());
+        lastY = axes.get(axes.position() + 1);
+        var movement = analogGate.sample(true, lastX, lastY);
+        analogStatus = analogGate.requiresNeutral() ? "Waiting for centre" : "Gameplay axis samples valid";
         if (movement.left() != 0 || movement.forward() != 0) {
             AnalogMovementOverlay.set(mc, movement);
             analogTicks++;

@@ -890,3 +890,7 @@ A new Minecraft action preserves the selected physical control's existing vJoy n
 ### Companion 0.20.0 — experimental analog player movement
 
 Turn Analog movement: On in the in-game companion config screen, arm saved vJoy bindings and centre the stick before gameplay. Reads vJoy raw axes 1/2 with small residual deadzone and proportional radial movement, merges into vanilla KeyboardInput with normal slowdown and keyboard priority per axis. Neutral required after suspension, world changes disarm as before. Session-only opt-in, off after Minecraft restart. Requires existing multi-action saved plan; vehicles and mod-specific flight not covered. Diagnostics show active samples, not verified motion. Companion 0.20.0 only; desktop unchanged.
+
+### 0.20.1 — simplified companion and analog troubleshooting
+
+Use Allow desktop editing once per pairing; normal keyboard edits remain restricted to the disconnected companion screen, joystick editing retains its existing session permission and suspended-gameplay checks. Legacy trial configuration removed from the diagnostics UI; configure through G13Reborn desktop. Analog overlay now runs on NeoForge's movement input event, reports sampled axes and successful merge counts. Arm does not change saved binding files; desktop attempts a fresh read after failed verification and reports unknown state if unreadable. Runtime regression cause still under investigation. Update both desktop and companion.

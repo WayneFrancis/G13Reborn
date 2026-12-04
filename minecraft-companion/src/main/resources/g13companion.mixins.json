@@ -5,8 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "KeyMappingHeldMixin",
-    "ToggleKeyMappingHeldMixin",
-    "KeyboardInputAnalogMixin"
+    "ToggleKeyMappingHeldMixin"
   ],
   "injectors": {
     "defaultRequire": 1

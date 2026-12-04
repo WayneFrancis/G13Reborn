@@ -839,8 +839,14 @@ public sealed class MainForm : Form
         }
         catch (Exception e)
         {
-            _minecraftSession.Snapshot = null;
-            _status.Text = "Minecraft activation not verified: " + e.Message;
+            try
+            {
+                _minecraftSession.Snapshot = await MinecraftCompanionClient.ReadActionsAsync(
+                    _minecraftSession.Port, _minecraftSession.Token);
+            }
+            catch { _minecraftSession.Snapshot = null; }
+            _status.Text = "Minecraft activation not verified: " + e.Message +
+                " | " + (_minecraftSession.Snapshot?.JoystickTrialStatus ?? "Read failed; saved data unknown, not deleted.");
         }
         finally { _minecraftBusy = false; RenderMinecraftState(); }
     }

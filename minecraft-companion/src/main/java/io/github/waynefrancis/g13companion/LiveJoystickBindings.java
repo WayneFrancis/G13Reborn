@@ -49,6 +49,8 @@ final class LiveJoystickBindings {
         return result;
     }
 
+    // Activation is intentionally read-only with respect to the binding store.
+    // Only the explicit save route may modify persisted assignments.
     static int activate(Minecraft mc, InventoryButtonTrial controller, byte[] body) throws IOException {
         String command = new String(body, StandardCharsets.US_ASCII);
         if (command.equals("disarm")) {

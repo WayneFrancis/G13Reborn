@@ -13,6 +13,7 @@ final class PairingScreen extends Screen {
     private Button copy;
     private Button edits;
     private Button joystickEdits;
+    private Button analog;
     private boolean allowEdits;
     private LocalActionServer editSession;
     private String status = "";
@@ -25,7 +26,7 @@ final class PairingScreen extends Screen {
 
     @Override protected void init() {
         int x = width / 2 - 110;
-        int y = height / 2 - 60;
+        int y = height / 2 - 72;
         startStop = addRenderableWidget(Button.builder(Component.literal("Start local pairing"), b -> {
             if (mod.server() != null) {
                 allowEdits = false;
@@ -59,13 +60,19 @@ final class PairingScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("Joystick diagnostics..."), b ->
             minecraft.setScreen(new JoystickDiagnosticsScreen(this, mod.inventoryTrial())))
             .bounds(x, y + 96, 220, 20).build());
+        analog = addRenderableWidget(Button.builder(Component.literal("Analog movement: Off"), b -> {
+            mod.inventoryTrial().multi().toggleAnalog();
+            status = "Analog movement option changed. Centre stick before gameplay.";
+            updateButtons();
+        }).bounds(x, y + 120, 220, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-            .bounds(x, y + 120, 220, 20).build());
+            .bounds(x, y + 144, 220, 20).build());
         updateButtons();
     }
 
     private void updateButtons() {
         boolean running = mod.server() != null;
+        analog.setMessage(Component.literal("Analog movement: " + (mod.inventoryTrial().multi().analogEnabled() ? "On" : "Off")));
         startStop.setMessage(Component.literal(running ? "Stop local pairing" : "Start local pairing"));
         copy.active = running;
         edits.active = running && minecraft.level == null && minecraft.getConnection() == null;
@@ -91,10 +98,10 @@ final class PairingScreen extends Screen {
         int center = width / 2;
         graphics.drawCenteredString(font, title, center, 12, 0xffffff);
         graphics.drawCenteredString(font, editsAllowed() ? "Keybinding edits enabled — disconnected only." :
-            "Read-only by default. Local computer only.", center, height / 2 - 98, 0xffffff);
+            "Read-only by default. Local computer only.", center, height / 2 - 110, 0xffffff);
         graphics.drawCenteredString(font, server == null ? "Listener disabled" :
-            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 82, 0xffffff);
-        graphics.drawCenteredString(font, status, center, height / 2 + 94, 0xffffff);
+            "Port: " + server.port() + " (127.0.0.1)", center, height / 2 - 94, 0xffffff);
+        graphics.drawCenteredString(font, status, center, height / 2 + 100, 0xffffff);
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }

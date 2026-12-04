@@ -886,3 +886,7 @@ After pairing, the read-only Minecraft action (saved) column displays the last-r
 ### Direct assignment — profile-aware vJoy allocation
 
 A new Minecraft action preserves the selected physical control's existing vJoy number when it is not assigned in Minecraft or used by another control in the selected layer. Other profiles/layers no longer hard-reserve numbers; sharing is shown explicitly before confirmation because the Minecraft saved plan is global. If the preferred number is unavailable, prefer an unused nonshared number, then a shared number unused by Minecraft and the selected layer. Existing saved actions and modes are preserved; no automatic migration or deletion. Companion 0.19.0 unchanged.
+
+### Companion 0.20.0 — experimental analog player movement
+
+Turn Analog movement: On in the in-game companion config screen, arm saved vJoy bindings and centre the stick before gameplay. Reads vJoy raw axes 1/2 with small residual deadzone and proportional radial movement, merges into vanilla KeyboardInput with normal slowdown and keyboard priority per axis. Neutral required after suspension, world changes disarm as before. Session-only opt-in, off after Minecraft restart. Requires existing multi-action saved plan; vehicles and mod-specific flight not covered. Diagnostics show active samples, not verified motion. Companion 0.20.0 only; desktop unchanged.

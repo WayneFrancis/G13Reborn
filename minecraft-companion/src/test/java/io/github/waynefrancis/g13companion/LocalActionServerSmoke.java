@@ -29,6 +29,20 @@ public final class LocalActionServerSmoke {
             !ModActionPolicy.eventClick("key.inventory") &&
             !ModActionPolicy.eventClick("keybind.ironjetpacks.descend"),
             "Narrow event adapter allowlist excludes ordinary and held actions");
+        var analog = new AnalogMovementGate();
+        check(analog.sample(true, 0, -1).forward() == 0, "Analog requires neutral before movement");
+        check(analog.sample(true, 0, 0).forward() == 0 && !analog.requiresNeutral(), "Analog neutral unlocks");
+        var partial = analog.sample(true, 0, -0.5f);
+        check(partial.forward() > 0.4f && partial.forward() < 0.5f, "Forward proportional to stick travel");
+        var diagonal = analog.sample(true, 1, -1);
+        check(diagonal.left() < 0 && diagonal.forward() > 0 &&
+            Math.abs(Math.hypot(diagonal.left(), diagonal.forward()) - 1) < 0.0001,
+            "Right/forward diagonal bounded to unit circle");
+        check(analog.sample(false, 1, 0).left() == 0 &&
+            analog.sample(true, 1, 0).left() == 0, "Suspension requires neutral again");
+        analog.sample(true, 0, 0);
+        check(analog.sample(true, Float.NaN, 0).left() == 0 && analog.requiresNeutral(),
+            "Invalid sample clears analog gate");
         var gate = new NeutralPressGate();
         check(!gate.sample(true, true), "Held at arm does not dispatch");
         check(!gate.sample(true, false) && gate.sample(true, true) && !gate.sample(true, true),

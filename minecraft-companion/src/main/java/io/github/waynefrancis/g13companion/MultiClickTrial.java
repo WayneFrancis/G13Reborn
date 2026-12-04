@@ -61,6 +61,11 @@ final class MultiClickTrial {
     private ClientLevel world;
     private ClientPacketListener connection;
     private Screen previousScreen;
+    private boolean analogEnabled;
+    private final AnalogMovementGate analogGate = new AnalogMovementGate();
+    private int analogTicks;
+    boolean analogEnabled() { return analogEnabled; }
+    void toggleAnalog() { analogEnabled = !analogEnabled; analogGate.reset(); AnalogMovementOverlay.clear(); }
     private String status = "Multiple actions not armed.";
 
     boolean armed() { return device != null; }
@@ -110,7 +115,10 @@ final class MultiClickTrial {
     }
     String status() { return status; }
     String report() {
-        var out = new StringBuilder(status).append('\n');
+        var out = new StringBuilder(status).append('\n')
+            .append("Analog movement: ").append(analogEnabled ? "enabled" : "disabled")
+            .append(" | active samples: ").append(analogTicks)
+            .append(" | requires neutral: ").append(analogGate.requiresNeutral()).append('\n');
         for (Binding b : bindings)
             out.append("Button ").append(b.button).append(" | ").append(b.id)
                 .append(" | mode: ").append(b.kind)
@@ -201,11 +209,14 @@ final class MultiClickTrial {
         world = mc.level;
         connection = world == null ? null : mc.getConnection();
         previousScreen = mc.screen;
+        analogTicks = 0;
         status = "Armed " + bindings.size() + " bindings. Release buttons before gameplay.";
     }
 
     private void resetGates() {
         HeldInputOverlay.clear();
+        analogGate.reset();
+        AnalogMovementOverlay.clear();
         for (Binding b : bindings) { b.gate.reset(); b.holdGate.reset(); }
     }
 
@@ -226,6 +237,7 @@ final class MultiClickTrial {
 
     void preTick(Minecraft mc) {
         HeldInputOverlay.clear();
+        AnalogMovementOverlay.clear();
         if (!armed()) return;
         if (!pending.isEmpty()) { cancel("Multiple actions cancelled: previous tick incomplete."); return; }
         try {
@@ -267,6 +279,7 @@ final class MultiClickTrial {
                 !mc.player.isSpectator() && !mc.player.isPassenger() &&
                 mc.player.containerMenu == mc.player.inventoryMenu && mc.isWindowActive();
             boolean gameplay = baseEligible && mc.screen == null && !mc.isPaused();
+            sampleAnalog(mc, gameplay);
             for (Binding b : bindings) {
                 boolean down = held.get(b.button - 1);
                 if (b.rawGate.sample(true, down)) b.rawPresses++;
@@ -322,8 +335,26 @@ final class MultiClickTrial {
         }
     }
 
+    private void sampleAnalog(Minecraft mc, boolean gameplay) {
+        if (!analogEnabled || !gameplay || !device.name().equals("vJoy Device") || device.axes() < 2) {
+            analogGate.reset();
+            return;
+        }
+        var axes = GLFW.glfwGetJoystickAxes(device.slot());
+        if (axes == null || axes.remaining() != device.axes()) {
+            analogGate.reset();
+            return;
+        }
+        var movement = analogGate.sample(true, axes.get(axes.position()), axes.get(axes.position() + 1));
+        if (movement.left() != 0 || movement.forward() != 0) {
+            AnalogMovementOverlay.set(mc, movement);
+            analogTicks++;
+        }
+    }
+
     void postTick(Minecraft mc) {
         HeldInputOverlay.clear();
+        AnalogMovementOverlay.clear();
         if (!armed()) return;
         for (Binding b : pending) {
             if (b.mapping.clickCount == 0) b.cleared++;

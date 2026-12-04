@@ -50,6 +50,9 @@ public sealed class MainForm : Form
     {
         Minimum = 0, Maximum = 30, Value = 10, Width = 48
     };
+    private readonly Button _thumbstick = new() { Text = "Thumbstick...", AutoSize = true };
+    private int _thumbstickSensitivity = 100;
+    private double _thumbstickCurve = 1;
     private readonly CheckBox _invertY = new() { Text = "Invert Y", AutoSize = true };
     private readonly CheckBox _useRgb = new()
     {
@@ -216,7 +219,7 @@ public sealed class MainForm : Form
         optionsBar.Controls.AddRange(new Control[]
         {
             _vJoyEnabled, _keyboardMouse, TextLabel("Deadzone %"), _deadzone,
-            _invertY, _useRgb, _pickRgb, _lcdStatus
+            _invertY, _thumbstick, _useRgb, _pickRgb, _lcdStatus
         });
         root.Controls.Add(optionsBar, 0, 3);
 
@@ -332,6 +335,7 @@ public sealed class MainForm : Form
         };
         _deadzone.ValueChanged += (_, _) => MarkDirty();
         _invertY.CheckedChanged += (_, _) => MarkDirty();
+        _thumbstick.Click += (_, _) => ShowThumbstickSettings();
         _minecraftAnalog.CheckedChanged += (_, _) => MarkDirty();
         _autoSwitch.CheckedChanged += (_, _) => MarkDirty();
         _associatedExecutables.TextChanged += (_, _) => MarkDirty();
@@ -564,6 +568,8 @@ public sealed class MainForm : Form
             _profiles.SelectedItem = profile.Name;
             _deadzone.Value = profile.DeadzonePercent;
             _invertY.Checked = profile.InvertY;
+            _thumbstickSensitivity = profile.ThumbstickSensitivityPercent;
+            _thumbstickCurve = profile.ThumbstickCurveExponent;
             _minecraftAnalog.Checked = profile.MinecraftAnalogMovement;
             _useRgb.Checked = profile.UseProfileRgb;
             _pickRgb.BackColor = Color.FromArgb(
@@ -964,6 +970,43 @@ public sealed class MainForm : Form
             $"cleared {cleared} deleted-macro layer assignment(s).";
     }
 
+    private void ShowThumbstickSettings()
+    {
+        if (_startingForwarding || _stoppingForwarding) return;
+        bool monitoring = _running;
+        int sensitivity = _thumbstickSensitivity;
+        double curve = _thumbstickCurve;
+        if (monitoring)
+        {
+            lock (_gate)
+            {
+                if (_activeProfile is not null)
+                {
+                    sensitivity = _activeProfile.ThumbstickSensitivityPercent;
+                    curve = _activeProfile.ThumbstickCurveExponent;
+                }
+            }
+        }
+        using var dialog = new ThumbstickSettingsDialog(sensitivity, curve, monitoring, () =>
+        {
+            lock (_gate)
+            {
+                if (!_running || _lastReport is not { } report || _activeProfile is not { } profile || _vJoy is null)
+                    return null;
+                var mapped = ThumbstickMapper.Map(report.X, report.Y, profile.DeadzonePercent / 100.0,
+                    profile.InvertY, profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
+                return new ThumbstickMonitorSample(profile.Name, report.X, report.Y, mapped.X, mapped.Y,
+                    profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
+            }
+        });
+        if (dialog.ShowDialog(this) == DialogResult.OK && !monitoring)
+        {
+            _thumbstickSensitivity = dialog.Sensitivity;
+            _thumbstickCurve = dialog.CurveExponent;
+            MarkDirty();
+        }
+    }
+
     private bool SaveCurrentProfile()
     {
         if (_running) return false;
@@ -979,6 +1022,8 @@ public sealed class MainForm : Form
                 replacement.Macros = _pendingMacros.Select(m => m.Clone()).ToList();
             replacement.DeadzonePercent = (int)_deadzone.Value;
             replacement.InvertY = _invertY.Checked;
+            replacement.ThumbstickSensitivityPercent = _thumbstickSensitivity;
+            replacement.ThumbstickCurveExponent = _thumbstickCurve;
             replacement.MinecraftAnalogMovement = _minecraftAnalog.Checked;
             replacement.UseProfileRgb = _useRgb.Checked;
             Color chosen = _pickRgb.BackColor;
@@ -1606,7 +1651,8 @@ public sealed class MainForm : Form
             {
                 _vJoy.Update(
                     report.X, report.Y, _activeProfile.DeadzonePercent / 100.0,
-                    _activeProfile.InvertY);
+                    _activeProfile.InvertY, _activeProfile.ThumbstickSensitivityPercent,
+                    _activeProfile.ThumbstickCurveExponent);
                 _vJoy.UpdateButtons(_effectiveProfile.GetVirtualButtons(
                     safeReport, _vJoy.ButtonCount));
             }
@@ -2040,6 +2086,7 @@ public sealed class MainForm : Form
         _vJoyEnabled.Enabled = editable;
         _deadzone.Enabled = editable;
         _invertY.Enabled = editable;
+        _thumbstick.Enabled = !_startingForwarding && !_stoppingForwarding;
         _useRgb.Enabled = editable;
         _pickRgb.Enabled = editable;
         _lcdStatus.Enabled = editable;

@@ -40,6 +40,8 @@ public sealed class MappingProfile
     public List<MacroDefinition> Macros { get; set; } = new();
     public int DeadzonePercent { get; set; } = 10;
     public bool InvertY { get; set; }
+    public int ThumbstickSensitivityPercent { get; set; } = 100;
+    public double ThumbstickCurveExponent { get; set; } = 1;
     /// <summary>Opt-in analog movement requested when explicitly arming Minecraft.</summary>
     public bool MinecraftAnalogMovement { get; set; }
     /// <summary>Opt-in backlight setting, applied only while forwarding.</summary>
@@ -77,6 +79,8 @@ public sealed class MappingProfile
             M3Buttons = CloneButtons(M3Buttons),
             DeadzonePercent = DeadzonePercent,
             InvertY = InvertY,
+            ThumbstickSensitivityPercent = ThumbstickSensitivityPercent,
+            ThumbstickCurveExponent = ThumbstickCurveExponent,
             MinecraftAnalogMovement = MinecraftAnalogMovement,
             UseProfileRgb = UseProfileRgb,
             ProfileRgb = ProfileRgb,
@@ -114,6 +118,10 @@ public sealed class MappingProfile
             throw new ArgumentException("Profile name is required.");
         if (DeadzonePercent is < 0 or > 30)
             throw new ArgumentException("Deadzone must be between 0 and 30%.");
+        if (ThumbstickSensitivityPercent is < 25 or > 200)
+            throw new ArgumentException("Thumbstick sensitivity must be 25–200%.");
+        if (!double.IsFinite(ThumbstickCurveExponent) || ThumbstickCurveExponent < 0.5 || ThumbstickCurveExponent > 3)
+            throw new ArgumentException("Thumbstick curve exponent must be 0.5–3.");
         if (ProfileRgb > 0xFFFFFF)
             throw new ArgumentException("Profile backlight colour must be 24-bit RGB.");
         if (ExecutableNames is null)

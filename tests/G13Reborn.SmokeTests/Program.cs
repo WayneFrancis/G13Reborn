@@ -2526,3 +2526,26 @@ Check(!analogProfile.MinecraftAnalogMovement, "Existing/default profiles opt out
 analogProfile.MinecraftAnalogMovement = true;
 Check(analogProfile.Clone("Clone").MinecraftAnalogMovement && analogProfile.ForLayer(2).MinecraftAnalogMovement,
     "Analog preference survives profile and layer cloning");
+
+// Radial response preserves default behavior and direction.
+Check(ThumbstickMapper.Response(.5) == .5 &&
+    Math.Abs(ThumbstickMapper.Response(.5, 100, 2) - .25) < 1e-10 &&
+    ThumbstickMapper.Response(.5, 100, .5) > .5 &&
+    ThumbstickMapper.Response(.75, 200, 1) == 1 &&
+    ThumbstickMapper.Response(1, 50, 1) == .5,
+    "Linear, progressive, responsive and sensitivity shaping");
+var shaped = ThumbstickMapper.Map(255, 0, sensitivityPercent: 200, curveExponent: .5);
+Check(Math.Abs(Math.Sqrt(shaped.X * shaped.X + shaped.Y * shaped.Y) - 1) < 1e-9 &&
+    shaped.X > 0 && shaped.Y < 0 &&
+    ThumbstickMapper.Map(127, 128, sensitivityPercent: 200, curveExponent: .5) == (0, 0),
+    "Response preserves radial direction, saturation and neutral");
+analogProfile.ThumbstickSensitivityPercent = 75;
+analogProfile.ThumbstickCurveExponent = 2;
+analogProfile.Validate();
+Check(analogProfile.Clone("Shaped").ThumbstickSensitivityPercent == 75 &&
+    analogProfile.ForLayer(2).ThumbstickCurveExponent == 2,
+    "Thumbstick response survives profile/layer cloning");
+bool invalidCurve = false;
+try { analogProfile.ThumbstickCurveExponent = double.NaN; analogProfile.Validate(); }
+catch (ArgumentException) { invalidCurve = true; }
+Check(invalidCurve, "Invalid thumbstick curve rejected");

@@ -902,3 +902,7 @@ Select the Minecraft G13 profile, stop forwarding, check Analog movement in the 
 ### Thumbstick output modes
 
 In Thumbstick..., select Analog joystick (default), Digital WASD or Disabled, apply and save. Digital uses fixed 45% press / 30% release thresholds per axis, allows diagonals, honours Invert Y, and requires keyboard/mouse output. Centre after starting or switching profiles/layers. Stop forwarding releases injected keys. Digital and Disabled centre vJoy axes but keep mapped buttons and stick-click active. Companion Disarm only controls companion actions, not OS keyboard injection; use Stop / release for digital. Sensitivity/curve affect analog only, and the graph shows the analog preview in all modes. Existing Minecraft analog preference applies only with Analog mode. No companion update.
+
+### Unified thumbstick modes
+
+The Thumbstick button now shows the selected mode; Minecraft analog is a separate option in the same selector (vJoy axes plus analog request at explicit Minecraft arm), replacing the main checkbox. Digital directions accept keyboard chords, default W/S/A/D, empty disables a direction. The live monitor reports active profile, output state and direction requests, rather than always plotting the analog preview. Auto-switch can choose another active profile on foreground change. For troubleshooting disable auto-switch, use joy.cpl and Notepad, then test Minecraft. Existing settings retain their meaning.

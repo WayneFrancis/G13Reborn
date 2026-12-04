@@ -6,10 +6,14 @@ public sealed class DigitalThumbstick
     private readonly double _neutral;
     private readonly bool _invertY;
     private bool _ready, _left, _right, _forward, _back;
-    public DigitalThumbstick(double deadzone, bool invertY)
+    private readonly int[] _upKeys, _downKeys, _leftKeys, _rightKeys;
+    public DigitalThumbstick(double deadzone, bool invertY, string forward = "W", string backward = "S",
+        string left = "A", string right = "D")
     {
         _neutral = Math.Max(.10, deadzone);
         _invertY = invertY;
+        _upKeys = Parse(forward); _downKeys = Parse(backward);
+        _leftKeys = Parse(left); _rightKeys = Parse(right);
     }
     public void Reset() => _ready = _left = _right = _forward = _back = false;
 
@@ -28,12 +32,13 @@ public sealed class DigitalThumbstick
         _right = Held(x, _right);
         _forward = Held(-y, _forward);
         _back = Held(y, _back);
-        var keys = new List<int>(2);
-        if (_left) keys.Add('A');
-        if (_right) keys.Add('D');
-        if (_forward) keys.Add('W');
-        if (_back) keys.Add('S');
+        var keys = new HashSet<int>();
+        if (_left) keys.UnionWith(_leftKeys);
+        if (_right) keys.UnionWith(_rightKeys);
+        if (_forward) keys.UnionWith(_upKeys);
+        if (_back) keys.UnionWith(_downKeys);
         return keys;
     }
+    private static int[] Parse(string chord) => chord.Length == 0 ? Array.Empty<int>() : KeyboardChord.Parse(chord);
     private static bool Held(double value, bool wasHeld) => value >= (wasHeld ? .30 : .45);
 }

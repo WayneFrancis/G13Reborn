@@ -86,7 +86,6 @@ public sealed class MainForm : Form
     private readonly Dictionary<DeviceFamily, Label> _deviceAvailability = new();
     private readonly Label _scanStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
     private readonly Label _forwardingStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0), Text = "Stopped" };
-    private readonly Label _capabilitySummary = new() { AutoSize = true, MaximumSize = new Size(174, 0) };
     private readonly Label _lgsWarning = new() { AutoSize = true, MaximumSize = new Size(174, 0),
         ForeColor = Color.DarkRed, Visible = false };
     private readonly Label _outputWarning = new() { AutoSize = true, MaximumSize = new Size(174, 0),
@@ -99,7 +98,8 @@ public sealed class MainForm : Form
     private readonly Button _minecraftRefresh = new() { Text = "Refresh Minecraft", AutoSize = true };
     private readonly Button _minecraftArm = new() { Text = "Arm saved bindings", AutoSize = true };
     private readonly Button _minecraftDisarm = new() { Text = "Disarm", AutoSize = true };
-    private readonly CheckBox _minecraftAnalog = new() { Text = "Analog movement", AutoSize = true };
+    private bool _minecraftAnalog;
+    private string _stickForward = "W", _stickBackward = "S", _stickLeft = "A", _stickRight = "D";
     private readonly Label _minecraftState = new() { AutoSize = true, Text = "Minecraft: not read" };
     private bool _minecraftBusy;
     private readonly Button _hideToTray = new() { Text = "Hide to tray...", Width = 174, Height = 30 };
@@ -237,7 +237,7 @@ public sealed class MainForm : Form
         });
         root.Controls.Add(layersBar, 0, 4);
         var minecraftBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        minecraftBar.Controls.AddRange(new Control[] { _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftAnalog, _minecraftState });
+        minecraftBar.Controls.AddRange(new Control[] { _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftState });
         root.Controls.Add(minecraftBar, 0, 5);
         _minecraftRefresh.Click += async (_, _) => await RefreshMinecraftAsync();
         _minecraftArm.Click += async (_, _) => await ActivateMinecraftAsync(true);
@@ -337,7 +337,6 @@ public sealed class MainForm : Form
         _deadzone.ValueChanged += (_, _) => MarkDirty();
         _invertY.CheckedChanged += (_, _) => MarkDirty();
         _thumbstick.Click += (_, _) => ShowThumbstickSettings();
-        _minecraftAnalog.CheckedChanged += (_, _) => MarkDirty();
         _autoSwitch.CheckedChanged += (_, _) => MarkDirty();
         _associatedExecutables.TextChanged += (_, _) => MarkDirty();
         _enableLayers.CheckedChanged += (_, _) =>
@@ -468,9 +467,6 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(companion);
         sidebar.Controls.Add(_lgsWarning);
         sidebar.Controls.Add(_outputWarning);
-        sidebar.Controls.Add(new Label { Text = "SELECTED DEVICE", AutoSize = true,
-            ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
-        sidebar.Controls.Add(_capabilitySummary);
         shell.Controls.Add(sidebar, 0, 0);
         shell.Controls.Add(_workspace, 1, 0);
         Controls.Add(shell);
@@ -524,15 +520,6 @@ public sealed class MainForm : Form
             button.FlatAppearance.BorderColor = selected ? SystemColors.Highlight : SystemColors.ControlDark;
         }
         var descriptor = DeviceWorkspaceCatalog.Describe(family);
-        _capabilitySummary.Text = string.Join(Environment.NewLine, new[]
-        {
-            descriptor.Supports(DeviceCapability.HostForwarding) ? "Host input forwarding" : "On-device assignments",
-            descriptor.Supports(DeviceCapability.AnalogAxes) ? "Analog thumbstick" : "",
-            descriptor.Supports(DeviceCapability.AssignmentReadback) ? "Assignment readback" : "",
-            descriptor.Supports(DeviceCapability.Lcd) ? "LCD and mode LEDs" : "",
-            $"{descriptor.LayerCount} mapping layers",
-            descriptor.ExperimentalCapabilities.HasFlag(DeviceCapability.Rgb) ? "RGB: experimental" : ""
-        }.Where(x => x.Length != 0));
         Text = "G13Reborn — " + descriptor.Name;
     }
 
@@ -572,7 +559,10 @@ public sealed class MainForm : Form
             _thumbstickSensitivity = profile.ThumbstickSensitivityPercent;
             _thumbstickCurve = profile.ThumbstickCurveExponent;
             _thumbstickMode = profile.ThumbstickMode;
-            _minecraftAnalog.Checked = profile.MinecraftAnalogMovement;
+            _minecraftAnalog = profile.MinecraftAnalogMovement;
+            _stickForward = profile.ThumbstickForward; _stickBackward = profile.ThumbstickBackward;
+            _stickLeft = profile.ThumbstickLeft; _stickRight = profile.ThumbstickRight;
+            UpdateThumbstickCaption();
             _useRgb.Checked = profile.UseProfileRgb;
             _pickRgb.BackColor = Color.FromArgb(
                 (int)((profile.ProfileRgb >> 16) & 0xFF),
@@ -792,7 +782,6 @@ public sealed class MainForm : Form
         var snapshot = _minecraftSession.Snapshot;
         var device = MinecraftCompanionView.UniqueVJoy(snapshot);
         _minecraftRefresh.Enabled = ready;
-        _minecraftAnalog.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
         _minecraftAction.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
         _minecraftArm.Enabled = ready && snapshot?.JoystickActivation == true &&
             !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
@@ -826,7 +815,7 @@ public sealed class MainForm : Form
         // Use the effective forwarding profile, not a different selected profile.
         bool analog = _running ? _effectiveProfile?.MinecraftAnalogMovement == true &&
             _effectiveProfile.ThumbstickMode == ThumbstickOutputMode.Analog :
-            _minecraftAnalog.Checked && _thumbstickMode == ThumbstickOutputMode.Analog;
+            _minecraftAnalog && _thumbstickMode == ThumbstickOutputMode.Analog;
         if (arm && analog && !original.AnalogArmOption)
         {
             MessageBox.Show(this, "Desktop-controlled analog movement requires companion 0.21.0 or newer.");
@@ -974,6 +963,14 @@ public sealed class MainForm : Form
             $"cleared {cleared} deleted-macro layer assignment(s).";
     }
 
+    private void UpdateThumbstickCaption() => _thumbstick.Text = "Thumbstick: " + ModeName(_thumbstickMode, _minecraftAnalog) + "...";
+
+    private static string ModeName(ThumbstickOutputMode mode, bool minecraft) => mode switch
+    {
+        ThumbstickOutputMode.DigitalWasd => "Digital keys", ThumbstickOutputMode.Disabled => "Disabled",
+        _ => minecraft ? "Minecraft analog" : "Analog joystick"
+    };
+
     private void ShowThumbstickSettings()
     {
         if (_startingForwarding || _stoppingForwarding) return;
@@ -981,6 +978,8 @@ public sealed class MainForm : Form
         int sensitivity = _thumbstickSensitivity;
         double curve = _thumbstickCurve;
         var mode = _thumbstickMode;
+        bool minecraft = _minecraftAnalog;
+        string forward = _stickForward, backward = _stickBackward, left = _stickLeft, right = _stickRight;
         if (monitoring)
         {
             lock (_gate)
@@ -990,19 +989,26 @@ public sealed class MainForm : Form
                     sensitivity = _activeProfile.ThumbstickSensitivityPercent;
                     curve = _activeProfile.ThumbstickCurveExponent;
                     mode = _activeProfile.ThumbstickMode;
+                    minecraft = _activeProfile.MinecraftAnalogMovement;
+                    forward = _activeProfile.ThumbstickForward; backward = _activeProfile.ThumbstickBackward;
+                    left = _activeProfile.ThumbstickLeft; right = _activeProfile.ThumbstickRight;
                 }
             }
         }
-        using var dialog = new ThumbstickSettingsDialog(sensitivity, curve, mode, monitoring, () =>
+        using var dialog = new ThumbstickSettingsDialog(sensitivity, curve, mode, minecraft, forward, backward, left, right, monitoring, () =>
         {
             lock (_gate)
             {
                 if (!_running || _lastReport is not { } report || _activeProfile is not { } profile)
                     return null;
-                var mapped = ThumbstickMapper.Map(report.X, report.Y, profile.DeadzonePercent / 100.0,
-                    profile.InvertY, profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
+                var mapped = _vJoy?.LastCommandedAxes ?? (X: 0.0, Y: 0.0);
+                bool axes = _vJoy is not null && profile.ThumbstickMode == ThumbstickOutputMode.Analog;
+                var digital = _nativeOutputEnabled ? _engine?.DigitalKeys ?? Array.Empty<int>() : Array.Empty<int>();
                 return new ThumbstickMonitorSample(profile.Name, report.X, report.Y, mapped.X, mapped.Y,
-                    profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent, profile.ThumbstickMode);
+                    profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent, profile.ThumbstickMode,
+                    profile.MinecraftAnalogMovement, profile.ThumbstickForward, profile.ThumbstickBackward,
+                    profile.ThumbstickLeft, profile.ThumbstickRight, ThumbstickSettingsDialog.KeyNames(digital),
+                    _vJoy is null ? "vJoy off" : axes ? "vJoy last command" : "vJoy centred");
             }
         }, monitoring ? null : (_devices.SelectedItem as DeviceChoice)?.Info,
             (double)_deadzone.Value / 100, _invertY.Checked);
@@ -1011,6 +1017,10 @@ public sealed class MainForm : Form
             _thumbstickSensitivity = dialog.Sensitivity;
             _thumbstickCurve = dialog.CurveExponent;
             _thumbstickMode = dialog.OutputMode;
+            _minecraftAnalog = dialog.MinecraftAnalog;
+            _stickForward = dialog.Forward; _stickBackward = dialog.Backward;
+            _stickLeft = dialog.LeftKey; _stickRight = dialog.RightKey;
+            UpdateThumbstickCaption();
             MarkDirty();
         }
     }
@@ -1033,7 +1043,9 @@ public sealed class MainForm : Form
             replacement.ThumbstickSensitivityPercent = _thumbstickSensitivity;
             replacement.ThumbstickCurveExponent = _thumbstickCurve;
             replacement.ThumbstickMode = _thumbstickMode;
-            replacement.MinecraftAnalogMovement = _minecraftAnalog.Checked;
+            replacement.MinecraftAnalogMovement = _minecraftAnalog;
+            replacement.ThumbstickForward = _stickForward; replacement.ThumbstickBackward = _stickBackward;
+            replacement.ThumbstickLeft = _stickLeft; replacement.ThumbstickRight = _stickRight;
             replacement.UseProfileRgb = _useRgb.Checked;
             Color chosen = _pickRgb.BackColor;
             replacement.ProfileRgb =
@@ -1914,14 +1926,17 @@ public sealed class MainForm : Form
         string activeName;
         string? playingMacro;
         string activeLayerName;
+        string stickMode;
         lock (_gate)
         {
             activeName = _activeProfile?.Name ?? "(stopped)";
             activeLayerName = _activeProfile?.UseMappingLayers == true
                 ? $" M{_activeLayer}" : "";
             playingMacro = _playingMacro;
+            stickMode = _activeProfile is { } p ? ModeName(p.ThumbstickMode, p.MinecraftAnalogMovement) : "—";
         }
-        _activeProfileInfo.Text = "Active: " + activeName + activeLayerName;
+        _activeProfileInfo.Text = "Active: " + activeName + activeLayerName + " | " + stickMode;
+        if (_running && _autoSwitch.Checked) _activeProfileInfo.Text += " | " + (_foregroundName ?? "unknown app");
         _forwardingStatus.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
             _running ? "Running: " + activeName + activeLayerName : "Stopped";
         if (_running)

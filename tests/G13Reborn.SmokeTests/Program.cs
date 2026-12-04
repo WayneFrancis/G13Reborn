@@ -2581,3 +2581,21 @@ Check(new ButtonTransitionEngine(disabledProfile).Apply(DigitalReport(255, 0)).C
     "Disabled ignores axes and mode is cloned");
 Check(ForwardingOutputPolicy.Warnings(new[] { digitalProfile }, false, true).Any(s => s.Contains("digital WASD")),
     "Warn when digital output is disabled");
+
+var customDirection = digitalProfile.Clone("Custom direction");
+customDirection.ThumbstickForward = "Up";
+customDirection.ThumbstickRight = "Ctrl+Right";
+customDirection.ThumbstickBackward = "";
+var customEngine = new ButtonTransitionEngine(customDirection);
+customEngine.Apply(DigitalReport(128, 128));
+var customDiagonal = customEngine.Apply(DigitalReport(255, 0));
+Check(customDiagonal.Contains(new InputEvent(InputEventKind.KeyDown, 0x26)) &&
+    customDiagonal.Contains(new InputEvent(InputEventKind.KeyDown, 0x27)) &&
+    customDiagonal.Contains(new InputEvent(InputEventKind.KeyDown, 0x11)),
+    "Custom digital directional chords and diagonals");
+Check(customEngine.DigitalKeys.Count == 3, "Digital monitor reports engine-requested direction keys");
+customEngine.Apply(DigitalReport(128, 128));
+Check(customEngine.DigitalKeys.Count == 0 && customEngine.Apply(DigitalReport(128, 255)).Count == 0,
+    "Unassigned direction stays inactive");
+Check(customDirection.Clone("Copy custom").ThumbstickRight == "Ctrl+Right",
+    "Custom directions cloned");

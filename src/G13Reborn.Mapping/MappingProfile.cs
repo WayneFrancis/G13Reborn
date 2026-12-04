@@ -43,6 +43,10 @@ public sealed class MappingProfile
     public int DeadzonePercent { get; set; } = 10;
     public bool InvertY { get; set; }
     public ThumbstickOutputMode ThumbstickMode { get; set; } = ThumbstickOutputMode.Analog;
+    public string ThumbstickForward { get; set; } = "W";
+    public string ThumbstickBackward { get; set; } = "S";
+    public string ThumbstickLeft { get; set; } = "A";
+    public string ThumbstickRight { get; set; } = "D";
     public int ThumbstickSensitivityPercent { get; set; } = 100;
     public double ThumbstickCurveExponent { get; set; } = 1;
     /// <summary>Opt-in analog movement requested when explicitly arming Minecraft.</summary>
@@ -83,6 +87,8 @@ public sealed class MappingProfile
             DeadzonePercent = DeadzonePercent,
             InvertY = InvertY,
             ThumbstickMode = ThumbstickMode,
+            ThumbstickForward = ThumbstickForward, ThumbstickBackward = ThumbstickBackward,
+            ThumbstickLeft = ThumbstickLeft, ThumbstickRight = ThumbstickRight,
             ThumbstickSensitivityPercent = ThumbstickSensitivityPercent,
             ThumbstickCurveExponent = ThumbstickCurveExponent,
             MinecraftAnalogMovement = MinecraftAnalogMovement,
@@ -123,6 +129,11 @@ public sealed class MappingProfile
         if (DeadzonePercent is < 0 or > 30)
             throw new ArgumentException("Deadzone must be between 0 and 30%.");
         if (!Enum.IsDefined(ThumbstickMode)) throw new ArgumentException("Invalid thumbstick output mode.");
+        foreach (string chord in new[] { ThumbstickForward, ThumbstickBackward, ThumbstickLeft, ThumbstickRight })
+        {
+            if (chord is null) throw new ArgumentException("Thumbstick direction cannot be null.");
+            if (chord.Length != 0) KeyboardChord.Parse(chord);
+        }
         if (ThumbstickSensitivityPercent is < 25 or > 200)
             throw new ArgumentException("Thumbstick sensitivity must be 25–200%.");
         if (!double.IsFinite(ThumbstickCurveExponent) || ThumbstickCurveExponent < 0.5 || ThumbstickCurveExponent > 3)

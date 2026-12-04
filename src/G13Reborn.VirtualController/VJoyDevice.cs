@@ -233,6 +233,8 @@ public sealed class VJoyDevice : IDisposable
     }
 
     /// <summary>Move analog axes. Called on each input report, not on the WinForms UI timer.</summary>
+    public (double X, double Y) LastCommandedAxes { get; private set; }
+
     public void Update(byte rawX, byte rawY, double deadzone, bool invertY,
         int sensitivityPercent = 100, double curveExponent = 1)
     {
@@ -243,6 +245,7 @@ public sealed class VJoyDevice : IDisposable
         if (!_setAxis(ConvertAxis(x, _xRange), _id, HidUsageX) ||
             !_setAxis(ConvertAxis(y, _yRange), _id, HidUsageY))
             throw new InvalidOperationException("vJoy failed to update X/Y axes. Check device ownership.");
+        LastCommandedAxes = (x, y);
     }
 
     /// <summary>

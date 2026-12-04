@@ -10,8 +10,19 @@ internal sealed class ThumbstickSettingsDialog : Form
 {
     private readonly NumericUpDown _sensitivity = new() { Minimum = 25, Maximum = 200, Increment = 5, Width = 70 };
     private readonly NumericUpDown _exponent = new() { Minimum = .5m, Maximum = 3, DecimalPlaces = 2, Increment = .05m, Width = 75 };
-    private readonly Label _status = new() { AutoSize = true };
-    private readonly Panel _graph = new() { Dock = DockStyle.Fill, BackColor = SystemColors.Window };
+    // A fixed status row avoids relayout when coordinate text changes width.
+    private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
+    private readonly Panel _graph = new BufferedGraphPanel { Dock = DockStyle.Fill, BackColor = SystemColors.Window };
+
+    private sealed class BufferedGraphPanel : Panel
+    {
+        internal BufferedGraphPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            UpdateStyles();
+        }
+    }
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 50 };
     private readonly Func<ThumbstickMonitorSample?> _read;
     private readonly bool _monitoring;
@@ -32,7 +43,7 @@ internal sealed class ThumbstickSettingsDialog : Form
         _exponent.Value = (decimal)exponent;
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(10) };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
@@ -67,14 +78,24 @@ internal sealed class ThumbstickSettingsDialog : Form
         _graph.Paint += (_, e) => Draw(e.Graphics);
         _timer.Tick += (_, _) =>
         {
-            _sample = _read();
+            var next = _read();
+            // Records compare by value, so a stationary stick does not trigger paints.
+            if (Equals(_sample, next))
+            {
+                if (next is null && _status.Text != "No active vJoy sample.")
+                    _status.Text = "No active vJoy sample.";
+                return;
+            }
+            _sample = next;
+            string status;
             if (_sample is { } sample)
             {
-                _sensitivity.Value = sample.Sensitivity;
-                _exponent.Value = (decimal)sample.Exponent;
-                _status.Text = $"{sample.Profile} | Raw {sample.RawX}, {sample.RawY} | Mapped {sample.X:F2}, {sample.Y:F2}";
+                if (_sensitivity.Value != sample.Sensitivity) _sensitivity.Value = sample.Sensitivity;
+                if (_exponent.Value != (decimal)sample.Exponent) _exponent.Value = (decimal)sample.Exponent;
+                status = $"{sample.Profile} | Raw {sample.RawX}, {sample.RawY} | Mapped {sample.X:F2}, {sample.Y:F2}";
             }
-            else _status.Text = "No active vJoy sample.";
+            else status = "No active vJoy sample.";
+            if (_status.Text != status) _status.Text = status;
             _graph.Invalidate();
         };
         if (monitoring) Shown += (_, _) => _timer.Start();

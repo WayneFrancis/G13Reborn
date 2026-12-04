@@ -678,3 +678,7 @@ User confirms all eleven advanced analog tests passed on 0.20.1: cardinal direct
 ## 0.21.0 acceptance and thumbstick response editor
 
 All eight user acceptance tests passed. Added desktop profile sensitivity (25–200%) and power curve exponent (0.5–3), defaults 100% and 1. Radial shaping preserves direction and neutral; low sensitivity limits maximum and high sensitivity saturates early. Thumbstick dialog edits staged settings while stopped and shows a read-only monitor using existing feeder samples while running. Save profile to persist. Changes affect vJoy output generally. Smoke coverage added; runtime and build pending. Companion unchanged. Main untouched.
+
+## Thumbstick response acceptance and monitor flicker fix
+
+User confirms all nine acceptance tests passed for the thumbstick settings, response curves, sensitivity, live monitor, profile persistence/isolation, and existing Minecraft assignments. Subsequently reports substantial graphics pane flicker. Switched the graph panel to buffered user painting with background and foreground painted together, fixed the status row height to avoid per-sample relayout, and skip invalidation when the sampled record is unchanged. Keep 50 ms monitor interval and actual forwarding unchanged. No companion update. Visual confirmation pending. Digital WASD and disabled thumbstick output modes deferred to the next change to isolate the repaint fix. Main untouched.

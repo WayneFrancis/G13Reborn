@@ -57,14 +57,17 @@ final class LiveJoystickBindings {
             controller.cancel("Disarmed from G13Reborn.");
             return 200;
         }
-        if (!command.matches("arm\\n[0-9a-f]{64}\\n[0-9a-f]{64}")) return 400;
+        AnalogArmRequest request = AnalogArmRequest.parse(command);
+        if (request == null) return 400;
         if (controller.armed()) return 409;
-        String[] fields = command.split("\\n");
         for (Device d : devices(mc)) {
-            if (!d.store.fingerprint().equals(fields[1])) continue;
+            if (!d.store.fingerprint().equals(request.device())) continue;
             var plan = d.store.load();
-            if (plan.isEmpty() || !JoystickBindingStore.digest(d.store.encode(plan)).equals(fields[2])) return 409;
-            return controller.armSaved(mc, d.identity, plan) ? 200 : 409;
+            if (plan.isEmpty() || !JoystickBindingStore.digest(d.store.encode(plan)).equals(request.revision())) return 409;
+            if (request.analog() && (!d.identity.name().equals("vJoy Device") || d.identity.axes() < 2)) return 409;
+            if (!controller.armSaved(mc, d.identity, plan)) return 409;
+            controller.multi().setAnalogEnabled(request.analog());
+            return 200;
         }
         return 409;
     }

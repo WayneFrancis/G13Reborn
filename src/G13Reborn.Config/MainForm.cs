@@ -95,6 +95,7 @@ public sealed class MainForm : Form
     private readonly Button _minecraftRefresh = new() { Text = "Refresh Minecraft", AutoSize = true };
     private readonly Button _minecraftArm = new() { Text = "Arm saved bindings", AutoSize = true };
     private readonly Button _minecraftDisarm = new() { Text = "Disarm", AutoSize = true };
+    private readonly CheckBox _minecraftAnalog = new() { Text = "Analog movement", AutoSize = true };
     private readonly Label _minecraftState = new() { AutoSize = true, Text = "Minecraft: not read" };
     private bool _minecraftBusy;
     private readonly Button _hideToTray = new() { Text = "Hide to tray...", Width = 174, Height = 30 };
@@ -232,7 +233,7 @@ public sealed class MainForm : Form
         });
         root.Controls.Add(layersBar, 0, 4);
         var minecraftBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        minecraftBar.Controls.AddRange(new Control[] { _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftState });
+        minecraftBar.Controls.AddRange(new Control[] { _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftAnalog, _minecraftState });
         root.Controls.Add(minecraftBar, 0, 5);
         _minecraftRefresh.Click += async (_, _) => await RefreshMinecraftAsync();
         _minecraftArm.Click += async (_, _) => await ActivateMinecraftAsync(true);
@@ -331,6 +332,7 @@ public sealed class MainForm : Form
         };
         _deadzone.ValueChanged += (_, _) => MarkDirty();
         _invertY.CheckedChanged += (_, _) => MarkDirty();
+        _minecraftAnalog.CheckedChanged += (_, _) => MarkDirty();
         _autoSwitch.CheckedChanged += (_, _) => MarkDirty();
         _associatedExecutables.TextChanged += (_, _) => MarkDirty();
         _enableLayers.CheckedChanged += (_, _) =>
@@ -562,6 +564,7 @@ public sealed class MainForm : Form
             _profiles.SelectedItem = profile.Name;
             _deadzone.Value = profile.DeadzonePercent;
             _invertY.Checked = profile.InvertY;
+            _minecraftAnalog.Checked = profile.MinecraftAnalogMovement;
             _useRgb.Checked = profile.UseProfileRgb;
             _pickRgb.BackColor = Color.FromArgb(
                 (int)((profile.ProfileRgb >> 16) & 0xFF),
@@ -770,6 +773,8 @@ public sealed class MainForm : Form
                     "Minecraft: active differs from saved (last read)") :
                 snapshot.JoystickTrialArmed ? "Minecraft: another trial armed (last read)" :
                     "Minecraft: disarmed (last read)";
+        if (!_minecraftBusy && snapshot?.AnalogArmOption == true && snapshot.JoystickTrialArmed)
+            _minecraftState.Text += snapshot.AnalogMovementEnabled ? " | analog ON" : " | analog OFF";
         UpdateMinecraftControls();
     }
 
@@ -779,6 +784,7 @@ public sealed class MainForm : Form
         var snapshot = _minecraftSession.Snapshot;
         var device = MinecraftCompanionView.UniqueVJoy(snapshot);
         _minecraftRefresh.Enabled = ready;
+        _minecraftAnalog.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
         _minecraftAction.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
         _minecraftArm.Enabled = ready && snapshot?.JoystickActivation == true &&
             !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
@@ -809,7 +815,16 @@ public sealed class MainForm : Form
         var selected = MinecraftCompanionView.UniqueVJoy(original);
         if (original?.JoystickActivation != true ||
             (arm && (selected?.File == null || original.JoystickTrialArmed))) return;
-        if (MessageBox.Show(this, arm ? "Arm saved vJoy bindings? Release all buttons before returning to gameplay. Follow server input rules." :
+        // Use the effective forwarding profile, not a different selected profile.
+        bool analog = _running ? _effectiveProfile?.MinecraftAnalogMovement == true : _minecraftAnalog.Checked;
+        if (arm && analog && !original.AnalogArmOption)
+        {
+            MessageBox.Show(this, "Desktop-controlled analog movement requires companion 0.21.0 or newer.");
+            return;
+        }
+        if (MessageBox.Show(this, arm ? "Arm saved vJoy bindings? " +
+            (original.AnalogArmOption ? (analog ? "Analog movement ON. " : "Analog movement OFF. ") : "") +
+            "Release buttons and centre the stick before returning to gameplay. Follow server input rules." :
             "Disarm the active joystick bindings? Saved assignments are retained.",
             "Minecraft activation", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
             MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -827,14 +842,18 @@ public sealed class MainForm : Form
                     target.Revision != selected.Revision || fresh.JoystickTrialArmed)
                     throw new InvalidOperationException("Device, saved plan or arm state changed. Refresh and review.");
             }
-            await MinecraftCompanionClient.ActivateJoystickAsync(_minecraftSession.Port, _minecraftSession.Token, target);
+            if (arm && fresh.AnalogArmOption != original.AnalogArmOption)
+                throw new InvalidOperationException("Companion capability changed. Refresh before arming.");
+            await MinecraftCompanionClient.ActivateJoystickAsync(_minecraftSession.Port, _minecraftSession.Token, target,
+                analog: arm && fresh.AnalogArmOption ? analog : null);
             var verified = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
             if (arm ? !verified.JoystickTrialArmed ||
-                verified.JoystickDevices?.Any(d => d.Id == target!.Id && d.ActiveRevision == target.Revision) != true :
+                verified.JoystickDevices?.Any(d => d.Id == target!.Id && d.ActiveRevision == target.Revision) != true ||
+                (fresh.AnalogArmOption && (!verified.AnalogArmOption || verified.AnalogMovementEnabled != analog)) :
                 verified.JoystickTrialArmed)
                 throw new InvalidDataException("Activation acknowledged but not verified. Refresh before retrying.");
             _minecraftSession.Snapshot = verified;
-            _status.Text = arm ? "Minecraft armed and verified. Release buttons before playing." :
+            _status.Text = arm ? "Minecraft armed and verified. Release buttons and centre stick before playing." :
                 "Minecraft disarmed and verified. Saved bindings retained.";
         }
         catch (Exception e)
@@ -960,6 +979,7 @@ public sealed class MainForm : Form
                 replacement.Macros = _pendingMacros.Select(m => m.Clone()).ToList();
             replacement.DeadzonePercent = (int)_deadzone.Value;
             replacement.InvertY = _invertY.Checked;
+            replacement.MinecraftAnalogMovement = _minecraftAnalog.Checked;
             replacement.UseProfileRgb = _useRgb.Checked;
             Color chosen = _pickRgb.BackColor;
             replacement.ProfileRgb =

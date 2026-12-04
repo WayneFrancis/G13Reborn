@@ -40,6 +40,8 @@ public sealed class MappingProfile
     public List<MacroDefinition> Macros { get; set; } = new();
     public int DeadzonePercent { get; set; } = 10;
     public bool InvertY { get; set; }
+    /// <summary>Opt-in analog movement requested when explicitly arming Minecraft.</summary>
+    public bool MinecraftAnalogMovement { get; set; }
     /// <summary>Opt-in backlight setting, applied only while forwarding.</summary>
     public bool UseProfileRgb { get; set; }
     /// <summary>24-bit RGB value (0xRRGGBB). The default is the G13Reborn green.</summary>
@@ -75,6 +77,7 @@ public sealed class MappingProfile
             M3Buttons = CloneButtons(M3Buttons),
             DeadzonePercent = DeadzonePercent,
             InvertY = InvertY,
+            MinecraftAnalogMovement = MinecraftAnalogMovement,
             UseProfileRgb = UseProfileRgb,
             ProfileRgb = ProfileRgb,
             ExecutableNames = new List<string>(ExecutableNames),

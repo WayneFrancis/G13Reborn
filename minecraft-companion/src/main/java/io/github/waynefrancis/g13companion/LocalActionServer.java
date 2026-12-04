@@ -131,7 +131,7 @@ final class LocalActionServer implements AutoCloseable {
         if (closed) return;
         if (edit) {
             handleEdit(in, out, fields, activation ? joystickActivation : joystick ? joystickSave : rebind,
-                activation ? 134 : joystick ? 65792 : 4096);
+                activation ? 145 : joystick ? 65792 : 4096);
             return;
         }
         CompletableFuture<byte[]> future = null;

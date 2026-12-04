@@ -236,6 +236,8 @@ public final class CompanionMod {
         root.addProperty("liveJoystickEdits", true);
         root.addProperty("liveJoystickEditsEnabled", liveJoystickEditsEnabled());
         root.addProperty("joystickActivation", true);
+        root.addProperty("analogArmOption", true);
+        root.addProperty("analogMovementEnabled", inventoryTrial.multi().armed() && inventoryTrial.multi().analogEnabled());
         root.addProperty("joystickTrialArmed", inventoryTrial.armed());
         root.addProperty("joystickTrialStatus", display(inventoryTrial.status(), "Unknown", 1024));
         root.add("joystickDevices", (client.level == null && client.getConnection() == null) || connectedWorld(client)

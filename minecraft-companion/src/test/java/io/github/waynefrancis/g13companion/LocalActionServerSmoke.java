@@ -29,6 +29,15 @@ public final class LocalActionServerSmoke {
             !ModActionPolicy.eventClick("key.inventory") &&
             !ModActionPolicy.eventClick("keybind.ironjetpacks.descend"),
             "Narrow event adapter allowlist excludes ordinary and held actions");
+        String arm = "arm\n" + "a".repeat(64) + "\n" + "b".repeat(64);
+        check(AnalogArmRequest.parse(arm) != null && !AnalogArmRequest.parse(arm).analog(),
+            "Legacy arm request is button only");
+        check(AnalogArmRequest.parse(arm + "\nanalog=on").analog() &&
+            !AnalogArmRequest.parse(arm + "\nanalog=off").analog(),
+            "Explicit analog arm option");
+        check(AnalogArmRequest.parse(arm + "\nanalog=maybe") == null &&
+            AnalogArmRequest.parse(arm + "\nanalog=on\n") == null,
+            "Reject invalid analog option and trailing fields");
         var analog = new AnalogMovementGate();
         check(analog.sample(true, 0, -1).forward() == 0, "Analog requires neutral before movement");
         check(analog.sample(true, 0, 0).forward() == 0 && !analog.requiresNeutral(), "Analog neutral unlocks");

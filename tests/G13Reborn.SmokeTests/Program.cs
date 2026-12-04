@@ -2520,3 +2520,9 @@ Check(crossProfileFallback.Button == 3 && crossProfileFallback.SharedRoute,
     "Other profiles alone cannot exhaust allocation");
 Check(!MinecraftPhysicalAssignment.Reserved(physicalProfiles, "A", 1, 0, currentLayerOnly: true).Contains(1),
     "Current-layer reservations exclude other profiles and selected physical key");
+
+var analogProfile = MappingProfile.CreateDefault("Analog fixture");
+Check(!analogProfile.MinecraftAnalogMovement, "Existing/default profiles opt out of analog");
+analogProfile.MinecraftAnalogMovement = true;
+Check(analogProfile.Clone("Clone").MinecraftAnalogMovement && analogProfile.ForLayer(2).MinecraftAnalogMovement,
+    "Analog preference survives profile and layer cloning");

@@ -208,11 +208,14 @@ internal sealed class MinecraftJoystickBindingsDialog : Form
             _mode.SelectedItem = value?.Mode;
             _reload.Enabled = _open.Enabled = _devices.Enabled = _grid.Enabled = !_busy;
             _save.Enabled = !_busy && Dirty;
-            _arm.Visible = _disarm.Visible = _active.Visible = _snapshot.JoystickActivation;
+            _disarm.Visible = _active.Visible = _snapshot.JoystickActivation;
+            _arm.Visible = _snapshot.JoystickActivation && !_snapshot.AnalogArmOption;
             _arm.Enabled = !_busy && _snapshot.JoystickActivation && !_snapshot.JoystickTrialArmed &&
                 !Dirty && _file != null && _file.Assignments.Count > 0;
             _disarm.Enabled = !_busy && _snapshot.JoystickActivation && _snapshot.JoystickTrialArmed;
             _active.Text = (_snapshot.JoystickTrialArmed ? "ARMED (last read): " : "NOT ARMED (last read): ") + _snapshot.JoystickTrialStatus;
+            if (_snapshot.AnalogArmOption)
+                _active.Text += " | Arm from the main G13 workspace to use profile analog settings.";
             _active.ForeColor = _snapshot.JoystickTrialArmed ? Color.DarkGreen : Color.DarkRed;
             Text = "Minecraft joystick assignments — live editor" + (Dirty ? " *" : "");
         }

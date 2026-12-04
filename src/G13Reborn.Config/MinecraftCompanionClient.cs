@@ -16,7 +16,8 @@ internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderV
     bool JoystickBindingEdits = false, bool JoystickEditAllowed = false,
     IReadOnlyList<CompanionJoystickDevice>? JoystickDevices = null,
     bool LiveJoystickEdits = false, bool LiveJoystickEditsEnabled = false,
-    bool JoystickActivation = false, bool JoystickTrialArmed = false, string JoystickTrialStatus = "");
+    bool JoystickActivation = false, bool JoystickTrialArmed = false, string JoystickTrialStatus = "",
+    bool AnalogArmOption = false, bool AnalogMovementEnabled = false);
 
 internal sealed record CompanionJoystickDevice(string Id, string Name, string Path,
     string Revision, JoystickBindingFile? File, string? Error, string ActiveRevision = "")
@@ -99,9 +100,10 @@ internal static class MinecraftCompanionClient
     }
 
     internal static async Task ActivateJoystickAsync(int port, string token, CompanionJoystickDevice? device,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool? analog = null)
     {
-        string command = device == null ? "disarm" : "arm\n" + device.Id + "\n" + device.Revision;
+        string command = device == null ? "disarm" : "arm\n" + device.Id + "\n" + device.Revision +
+            (analog.HasValue ? "\nanalog=" + (analog.Value ? "on" : "off") : "");
         var reply = await RequestAsync(port, token, Encoding.ASCII.GetBytes(command), cancellationToken,
             "joystick-activation").ConfigureAwait(false);
         using var doc = JsonDocument.Parse(reply);
@@ -273,7 +275,8 @@ internal static class MinecraftCompanionClient
             joystickEdits, joystickAllowed, devices.AsReadOnly(),
             OptionalBool(root, "liveJoystickEdits"), OptionalBool(root, "liveJoystickEditsEnabled"),
             OptionalBool(root, "joystickActivation"), OptionalBool(root, "joystickTrialArmed"),
-            root.TryGetProperty("joystickTrialStatus", out _) ? Field(root, "joystickTrialStatus", 1024, allowEmpty: true) : "");
+            root.TryGetProperty("joystickTrialStatus", out _) ? Field(root, "joystickTrialStatus", 1024, allowEmpty: true) : "",
+            OptionalBool(root, "analogArmOption"), OptionalBool(root, "analogMovementEnabled"));
     }
 
     private static bool OptionalBool(JsonElement obj, string name)

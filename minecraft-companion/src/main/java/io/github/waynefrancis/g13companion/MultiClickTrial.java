@@ -67,7 +67,7 @@ final class MultiClickTrial {
     private float lastX, lastY;
     private String analogStatus = "Not sampled";
     boolean analogEnabled() { return analogEnabled; }
-    void toggleAnalog() { analogEnabled = !analogEnabled; analogGate.reset(); AnalogMovementOverlay.clear(); }
+    void setAnalogEnabled(boolean enabled) { analogEnabled = enabled; analogGate.reset(); AnalogMovementOverlay.clear(); }
     private String status = "Multiple actions not armed.";
 
     boolean armed() { return device != null; }
@@ -233,6 +233,7 @@ final class MultiClickTrial {
         for (Binding b : pending)
             if (b.mapping.clickCount > 0) b.mapping.clickCount--;
         pending.clear();
+        analogEnabled = false;
         resetGates();
         device = null;
         activePlan = Map.of();

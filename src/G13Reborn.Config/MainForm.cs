@@ -874,10 +874,11 @@ public sealed class MainForm : Form
         int layer = _editingLayer;
         var old = _pendingLayerMaps[layer].GetValueOrDefault(bit) ?? new ButtonAction();
         int? preferred = old.Kind == MappingKind.VJoyButton && int.TryParse(old.Parameter, out int n) ? n : null;
-        var reserved = MinecraftPhysicalAssignment.Reserved(_document.Profiles, _currentName, layer, bit);
+        var reserved = MinecraftPhysicalAssignment.Reserved(_document.Profiles, _currentName, layer, bit, currentLayerOnly: true);
+        var allRoutes = MinecraftPhysicalAssignment.Reserved(_document.Profiles, _currentName, layer, bit);
         string control = G13ButtonMappings.PhysicalButtons.First(x => x.Bit == bit).Name;
         using var dialog = new MinecraftPhysicalAssignmentDialog(_minecraftSession,
-            $"{_currentName} / M{layer} / {control}", $"{old.Kind} {old.Parameter}", preferred, reserved);
+            $"{_currentName} / M{layer} / {control}", $"{old.Kind} {old.Parameter}", preferred, reserved, allRoutes);
         var result = dialog.ShowDialog(this);
         RenderMinecraftState();
         if (result != DialogResult.OK || dialog.ResultButton is not int button) return;

@@ -882,3 +882,7 @@ Known Ascend/Descend default to Hold in Auto; explicit modes unchanged. Their de
 ### Main G13 workspace — saved Minecraft action names and activation
 
 After pairing, the read-only Minecraft action (saved) column displays the last-read unique vJoy plan's registered action name and selected mode for each physical mapping. Refresh Minecraft updates the snapshot; no background polling. Names follow profile/layer/route edits without persisting duplicate labels. Arm saved bindings and Disarm are now also available in the main workspace, including while forwarding. Explicit confirmation and live authorization/revision checks remain; state is verified after acknowledgement. Unknown/unavailable snapshots are not presented as current. Companion 0.19.0 unchanged.
+
+### Direct assignment — profile-aware vJoy allocation
+
+A new Minecraft action preserves the selected physical control's existing vJoy number when it is not assigned in Minecraft or used by another control in the selected layer. Other profiles/layers no longer hard-reserve numbers; sharing is shown explicitly before confirmation because the Minecraft saved plan is global. If the preferred number is unavailable, prefer an unused nonshared number, then a shared number unused by Minecraft and the selected layer. Existing saved actions and modes are preserved; no automatic migration or deletion. Companion 0.19.0 unchanged.

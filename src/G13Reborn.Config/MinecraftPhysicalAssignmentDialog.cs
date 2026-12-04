@@ -9,6 +9,7 @@ internal sealed class MinecraftPhysicalAssignmentDialog : Form
     private readonly string _old;
     private readonly int? _preferred;
     private readonly IReadOnlySet<int> _reserved;
+    private readonly IReadOnlySet<int> _allRoutes;
     private CompanionSnapshot? _snapshot;
     private CompanionJoystickDevice? _device;
     private bool _busy;
@@ -27,9 +28,9 @@ internal sealed class MinecraftPhysicalAssignmentDialog : Form
     internal string? ResultAction { get; private set; }
 
     internal MinecraftPhysicalAssignmentDialog(MinecraftCompanionSession session, string control,
-        string old, int? preferred, IReadOnlySet<int> reserved)
+        string old, int? preferred, IReadOnlySet<int> reserved, IReadOnlySet<int> allRoutes)
     {
-        _session = session; _control = control; _old = old; _preferred = preferred; _reserved = reserved;
+        _session = session; _control = control; _old = old; _preferred = preferred; _reserved = reserved; _allRoutes = allRoutes;
         Text = "Assign Minecraft action to G13";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(950, 570);
@@ -113,13 +114,13 @@ internal sealed class MinecraftPhysicalAssignmentDialog : Form
             _mode.SelectedItem is not JoystickInputMode mode) return;
         var original = _device;
         MinecraftPhysicalPlan plan;
-        try { plan = MinecraftPhysicalAssignment.Plan(original.File!, new(chosen.Action.Id, mode), _preferred, _reserved); }
+        try { plan = MinecraftPhysicalAssignment.Plan(original.File!, new(chosen.Action.Id, mode), _preferred, _reserved, _allRoutes); }
         catch (Exception e) { _status.Text = e.Message; return; }
         string preview = $"{_control}\r\nCurrent: {_old}\r\nNew: vJoy button {plan.Button} → {chosen.Action.Description} [{mode}]\r\n" +
             $"Action ID: {chosen.Action.Id}\r\n\r\n" +
             (plan.NeedsCompanionSave ? "Add the Minecraft assignment and verify it before saving the G13 profile." :
                 "Reuse the existing Minecraft assignment; its mode and other mappings will not change.") +
-            (plan.SharedRoute ? "\r\nThis vJoy button is also used elsewhere in G13 profiles/layers. Those controls will invoke the same action." : "") +
+            (plan.SharedRoute ? "\r\nThis vJoy button is also used elsewhere in G13 profiles/layers. When Minecraft bindings are armed, those controls will invoke the same action. Other profiles and layers share Minecraft's saved vJoy plan." : "") +
             "\r\nPrevious Minecraft actions are retained. This does not arm the controller.";
         if (MessageBox.Show(this, preview, "Confirm physical G13 assignment", MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;

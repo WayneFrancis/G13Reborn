@@ -2503,3 +2503,20 @@ Check(MinecraftCompanionView.SavedJoystickLabel(labelSnapshot, "VJoyButton", "1"
     MinecraftCompanionView.SavedJoystickLabel(labelSnapshot with { JoystickDevices = new[] { labelDevice, labelDevice } },
         "VJoyButton", "1") == "vJoy unavailable",
     "Mapping labels reflect unique saved vJoy plan without guessing on unavailable devices");
+
+// Other profiles/layers are mutually exclusive routes, not hard reservations.
+var crossProfileRoutes = new HashSet<int>(Enumerable.Range(1, 25));
+var sharedPreferred = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Hold),
+    3, new HashSet<int> { 2 }, crossProfileRoutes);
+Check(sharedPreferred.Button == 3 && sharedPreferred.SharedRoute && sharedPreferred.NeedsCompanionSave,
+    "Preserve selected free route even if another profile uses it; require shared warning");
+var preferUnshared = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Auto),
+    2, new HashSet<int> { 2 }, crossProfileRoutes);
+Check(preferUnshared.Button == 26 && !preferUnshared.SharedRoute,
+    "If preferred route conflicts, choose unused route without sharing first");
+var crossProfileFallback = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Auto),
+    null, new HashSet<int> { 2 }, new HashSet<int>(Enumerable.Range(1, 32)));
+Check(crossProfileFallback.Button == 3 && crossProfileFallback.SharedRoute,
+    "Other profiles alone cannot exhaust allocation");
+Check(!MinecraftPhysicalAssignment.Reserved(physicalProfiles, "A", 1, 0, currentLayerOnly: true).Contains(1),
+    "Current-layer reservations exclude other profiles and selected physical key");

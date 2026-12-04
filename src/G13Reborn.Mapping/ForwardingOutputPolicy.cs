@@ -52,6 +52,10 @@ public static class ForwardingOutputPolicy
                     or MappingKind.MouseXButton2 or MappingKind.WheelUp or MappingKind.WheelDown)
                     keyboardCount++;
             }
+            if (!keyboardMouse && profile.ThumbstickMode == ThumbstickOutputMode.DigitalWasd)
+                warnings.Add($"{profile.Name}: digital WASD thumbstick requires keyboard/mouse output.");
+            if (!virtualJoystick && profile.ThumbstickMode == ThumbstickOutputMode.Analog && profile.MinecraftAnalogMovement)
+                warnings.Add($"{profile.Name}: Minecraft analog thumbstick requires virtual joystick output.");
             if (!keyboardMouse && keyboardCount > 0)
                 warnings.Add($"{profile.Name}: {keyboardCount} keyboard/mouse or macro assignment(s) will not run.");
             if (!virtualJoystick && joystickCount > 0)

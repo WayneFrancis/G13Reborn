@@ -2549,3 +2549,35 @@ bool invalidCurve = false;
 try { analogProfile.ThumbstickCurveExponent = double.NaN; analogProfile.Validate(); }
 catch (ArgumentException) { invalidCurve = true; }
 Check(invalidCurve, "Invalid thumbstick curve rejected");
+
+// Digital thumbstick and ordinary button outputs share one key union.
+var digitalProfile = MappingProfile.CreateDefault("Digital fixture");
+Check(digitalProfile.ThumbstickMode == ThumbstickOutputMode.Analog, "Legacy/default mode is analog");
+digitalProfile.ThumbstickMode = ThumbstickOutputMode.DigitalWasd;
+digitalProfile.Buttons[0] = new ButtonAction { Kind = MappingKind.Keyboard, Parameter = "W" };
+var digitalEngine = new ButtonTransitionEngine(digitalProfile);
+static G13InputReport DigitalReport(byte x, byte y, byte buttons = 0)
+{
+    if (!G13InputReport.TryParse(new byte[] { 1, x, y, buttons, 0, 0, 0, 0 }, out var report) || report is null)
+        throw new Exception("Bad digital fixture");
+    return report;
+}
+Check(digitalEngine.Apply(DigitalReport(128, 0)).Count == 0, "Digital held at start suppressed");
+digitalEngine.Apply(DigitalReport(128, 128));
+Check(digitalEngine.Apply(DigitalReport(128, 0)).SequenceEqual(new[] { new InputEvent(InputEventKind.KeyDown, 'W') }),
+    "Forward emits W after neutral");
+Check(digitalEngine.Apply(DigitalReport(128, 80)).Count == 0, "Digital hysteresis holds W");
+Check(digitalEngine.Apply(DigitalReport(255, 0, 1)).SequenceEqual(new[] { new InputEvent(InputEventKind.KeyDown, 'D') }),
+    "Diagonal and overlapping G-key use key union");
+Check(digitalEngine.Apply(DigitalReport(128, 128, 1)).SequenceEqual(new[] { new InputEvent(InputEventKind.KeyUp, 'D') }),
+    "Centre releases D but G-key retains W");
+Check(digitalEngine.ReleaseAll().SequenceEqual(new[] { new InputEvent(InputEventKind.KeyUp, 'W') }),
+    "ReleaseAll releases W");
+Check(digitalEngine.Apply(DigitalReport(128, 0)).Count == 0, "Release resets neutral gate");
+var disabledProfile = digitalProfile.Clone("Disabled fixture");
+disabledProfile.ThumbstickMode = ThumbstickOutputMode.Disabled;
+Check(new ButtonTransitionEngine(disabledProfile).Apply(DigitalReport(255, 0)).Count == 0 &&
+    digitalProfile.Clone("Copy").ThumbstickMode == ThumbstickOutputMode.DigitalWasd,
+    "Disabled ignores axes and mode is cloned");
+Check(ForwardingOutputPolicy.Warnings(new[] { digitalProfile }, false, true).Any(s => s.Contains("digital WASD")),
+    "Warn when digital output is disabled");

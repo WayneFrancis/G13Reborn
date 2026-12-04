@@ -19,12 +19,15 @@ public sealed class ButtonTransitionEngine
     private readonly IReadOnlyDictionary<int, ButtonAction> _actions;
     private readonly Dictionary<int, int[]> _parsedChords = new();
     private HashSet<int> _heldKeys = new();
+    private readonly DigitalThumbstick? _digitalStick;
     private HashSet<int> _heldMouse = new();
     private HashSet<int> _previousWheelBits = new();
 
     public ButtonTransitionEngine(MappingProfile profile)
     {
         profile.Validate();
+        if (profile.ThumbstickMode == ThumbstickOutputMode.DigitalWasd)
+            _digitalStick = new DigitalThumbstick(profile.DeadzonePercent / 100.0, profile.InvertY);
         _actions = profile.Buttons.ToDictionary(
             p => p.Key, p => new ButtonAction
             {
@@ -43,6 +46,7 @@ public sealed class ButtonTransitionEngine
         var mouse = new HashSet<int>();
         var wheelBits = new HashSet<int>();
         var events = new List<InputEvent>();
+        if (_digitalStick != null) keys.UnionWith(_digitalStick.Sample(report.X, report.Y));
 
         foreach (var (bit, action) in _actions)
         {
@@ -101,6 +105,7 @@ public sealed class ButtonTransitionEngine
             result.Add(new InputEvent(InputEventKind.KeyUp, code));
         foreach (int button in _heldMouse.Order())
             result.Add(new InputEvent(InputEventKind.MouseUp, button));
+        _digitalStick?.Reset();
         _heldKeys.Clear();
         _heldMouse.Clear();
         _previousWheelBits.Clear();

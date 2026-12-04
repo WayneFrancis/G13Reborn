@@ -26,6 +26,8 @@ public sealed class ButtonAction
     public string Parameter { get; set; } = "";
 }
 
+public enum ThumbstickOutputMode { Analog, DigitalWasd, Disabled }
+
 public sealed class MappingProfile
 {
     public string Name { get; set; } = "Default";
@@ -40,6 +42,7 @@ public sealed class MappingProfile
     public List<MacroDefinition> Macros { get; set; } = new();
     public int DeadzonePercent { get; set; } = 10;
     public bool InvertY { get; set; }
+    public ThumbstickOutputMode ThumbstickMode { get; set; } = ThumbstickOutputMode.Analog;
     public int ThumbstickSensitivityPercent { get; set; } = 100;
     public double ThumbstickCurveExponent { get; set; } = 1;
     /// <summary>Opt-in analog movement requested when explicitly arming Minecraft.</summary>
@@ -79,6 +82,7 @@ public sealed class MappingProfile
             M3Buttons = CloneButtons(M3Buttons),
             DeadzonePercent = DeadzonePercent,
             InvertY = InvertY,
+            ThumbstickMode = ThumbstickMode,
             ThumbstickSensitivityPercent = ThumbstickSensitivityPercent,
             ThumbstickCurveExponent = ThumbstickCurveExponent,
             MinecraftAnalogMovement = MinecraftAnalogMovement,
@@ -118,6 +122,7 @@ public sealed class MappingProfile
             throw new ArgumentException("Profile name is required.");
         if (DeadzonePercent is < 0 or > 30)
             throw new ArgumentException("Deadzone must be between 0 and 30%.");
+        if (!Enum.IsDefined(ThumbstickMode)) throw new ArgumentException("Invalid thumbstick output mode.");
         if (ThumbstickSensitivityPercent is < 25 or > 200)
             throw new ArgumentException("Thumbstick sensitivity must be 25–200%.");
         if (!double.IsFinite(ThumbstickCurveExponent) || ThumbstickCurveExponent < 0.5 || ThumbstickCurveExponent > 3)

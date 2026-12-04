@@ -53,6 +53,7 @@ public sealed class MainForm : Form
     private readonly Button _thumbstick = new() { Text = "Thumbstick...", AutoSize = true };
     private int _thumbstickSensitivity = 100;
     private double _thumbstickCurve = 1;
+    private ThumbstickOutputMode _thumbstickMode = ThumbstickOutputMode.Analog;
     private readonly CheckBox _invertY = new() { Text = "Invert Y", AutoSize = true };
     private readonly CheckBox _useRgb = new()
     {
@@ -570,6 +571,7 @@ public sealed class MainForm : Form
             _invertY.Checked = profile.InvertY;
             _thumbstickSensitivity = profile.ThumbstickSensitivityPercent;
             _thumbstickCurve = profile.ThumbstickCurveExponent;
+            _thumbstickMode = profile.ThumbstickMode;
             _minecraftAnalog.Checked = profile.MinecraftAnalogMovement;
             _useRgb.Checked = profile.UseProfileRgb;
             _pickRgb.BackColor = Color.FromArgb(
@@ -822,7 +824,9 @@ public sealed class MainForm : Form
         if (original?.JoystickActivation != true ||
             (arm && (selected?.File == null || original.JoystickTrialArmed))) return;
         // Use the effective forwarding profile, not a different selected profile.
-        bool analog = _running ? _effectiveProfile?.MinecraftAnalogMovement == true : _minecraftAnalog.Checked;
+        bool analog = _running ? _effectiveProfile?.MinecraftAnalogMovement == true &&
+            _effectiveProfile.ThumbstickMode == ThumbstickOutputMode.Analog :
+            _minecraftAnalog.Checked && _thumbstickMode == ThumbstickOutputMode.Analog;
         if (arm && analog && !original.AnalogArmOption)
         {
             MessageBox.Show(this, "Desktop-controlled analog movement requires companion 0.21.0 or newer.");
@@ -976,6 +980,7 @@ public sealed class MainForm : Form
         bool monitoring = _running;
         int sensitivity = _thumbstickSensitivity;
         double curve = _thumbstickCurve;
+        var mode = _thumbstickMode;
         if (monitoring)
         {
             lock (_gate)
@@ -984,10 +989,11 @@ public sealed class MainForm : Form
                 {
                     sensitivity = _activeProfile.ThumbstickSensitivityPercent;
                     curve = _activeProfile.ThumbstickCurveExponent;
+                    mode = _activeProfile.ThumbstickMode;
                 }
             }
         }
-        using var dialog = new ThumbstickSettingsDialog(sensitivity, curve, monitoring, () =>
+        using var dialog = new ThumbstickSettingsDialog(sensitivity, curve, mode, monitoring, () =>
         {
             lock (_gate)
             {
@@ -996,7 +1002,7 @@ public sealed class MainForm : Form
                 var mapped = ThumbstickMapper.Map(report.X, report.Y, profile.DeadzonePercent / 100.0,
                     profile.InvertY, profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
                 return new ThumbstickMonitorSample(profile.Name, report.X, report.Y, mapped.X, mapped.Y,
-                    profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent);
+                    profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent, profile.ThumbstickMode);
             }
         }, monitoring ? null : (_devices.SelectedItem as DeviceChoice)?.Info,
             (double)_deadzone.Value / 100, _invertY.Checked);
@@ -1004,6 +1010,7 @@ public sealed class MainForm : Form
         {
             _thumbstickSensitivity = dialog.Sensitivity;
             _thumbstickCurve = dialog.CurveExponent;
+            _thumbstickMode = dialog.OutputMode;
             MarkDirty();
         }
     }
@@ -1025,6 +1032,7 @@ public sealed class MainForm : Form
             replacement.InvertY = _invertY.Checked;
             replacement.ThumbstickSensitivityPercent = _thumbstickSensitivity;
             replacement.ThumbstickCurveExponent = _thumbstickCurve;
+            replacement.ThumbstickMode = _thumbstickMode;
             replacement.MinecraftAnalogMovement = _minecraftAnalog.Checked;
             replacement.UseProfileRgb = _useRgb.Checked;
             Color chosen = _pickRgb.BackColor;
@@ -1650,10 +1658,11 @@ public sealed class MainForm : Form
             G13InputReport safeReport = _releaseGate.Filter(report);
             if (_vJoy is not null)
             {
-                _vJoy.Update(
-                    report.X, report.Y, _activeProfile.DeadzonePercent / 100.0,
-                    _activeProfile.InvertY, _activeProfile.ThumbstickSensitivityPercent,
-                    _activeProfile.ThumbstickCurveExponent);
+                if (_activeProfile.ThumbstickMode == ThumbstickOutputMode.Analog)
+                    _vJoy.Update(report.X, report.Y, _activeProfile.DeadzonePercent / 100.0,
+                        _activeProfile.InvertY, _activeProfile.ThumbstickSensitivityPercent,
+                        _activeProfile.ThumbstickCurveExponent);
+                else _vJoy.Update(127, 128, .10, false); // centre axes; keep buttons
                 _vJoy.UpdateButtons(_effectiveProfile.GetVirtualButtons(
                     safeReport, _vJoy.ButtonCount));
             }
@@ -2044,6 +2053,7 @@ public sealed class MainForm : Form
             _vJoy?.UpdateButtons(0);
 
             _releaseGate.BlockCurrentlyHeld(_lastReport);
+            _vJoy?.Update(127, 128, .10, false);
             _activeProfile = selected.Clone(selected.Name);
             _activeLayer = 1;
             _layerSelector.Seed(_lastReport);

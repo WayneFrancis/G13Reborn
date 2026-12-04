@@ -1,15 +1,17 @@
 using G13Reborn.VirtualController;
+using G13Reborn.Mapping;
 using G13Reborn.Device;
 using G13Reborn.Device.Hid;
 
 namespace G13Reborn.Config;
 
 internal sealed record ThumbstickMonitorSample(string Profile, byte RawX, byte RawY,
-    double X, double Y, int Sensitivity, double Exponent);
+    double X, double Y, int Sensitivity, double Exponent, ThumbstickOutputMode Mode);
 
 /// <summary>Edits staged profile settings or monitors the existing feeder, never opens another HID device.</summary>
 internal sealed class ThumbstickSettingsDialog : Form
 {
+    private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
     private readonly NumericUpDown _sensitivity = new() { Minimum = 25, Maximum = 200, Increment = 5, Width = 70 };
     private readonly NumericUpDown _exponent = new() { Minimum = .5m, Maximum = 3, DecimalPlaces = 2, Increment = .05m, Width = 75 };
     // A fixed status row avoids relayout when coordinate text changes width.
@@ -37,10 +39,11 @@ internal sealed class ThumbstickSettingsDialog : Form
     private G13InputReport? _testReport;
     private string? _testError;
 
+    internal ThumbstickOutputMode OutputMode => (ThumbstickOutputMode)Math.Max(0, _mode.SelectedIndex);
     internal int Sensitivity => (int)_sensitivity.Value;
     internal double CurveExponent => (double)_exponent.Value;
 
-    internal ThumbstickSettingsDialog(int sensitivity, double exponent, bool monitoring, Func<ThumbstickMonitorSample?> read, G13DeviceInfo? testDevice = null,
+    internal ThumbstickSettingsDialog(int sensitivity, double exponent, ThumbstickOutputMode mode, bool monitoring, Func<ThumbstickMonitorSample?> read, G13DeviceInfo? testDevice = null,
         double deadzone = .10, bool invertY = false)
     {
         _monitoring = monitoring;
@@ -53,6 +56,9 @@ internal sealed class ThumbstickSettingsDialog : Form
         MinimumSize = new Size(570, 380);
         StartPosition = FormStartPosition.CenterParent;
         WindowPlacement.Attach(this, monitoring ? "thumbstick-monitor" : "thumbstick-settings");
+        _mode.Items.AddRange(new object[] { "Analog joystick", "Digital WASD", "Disabled" });
+        _mode.SelectedIndex = (int)mode;
+        _mode.Enabled = !monitoring;
         _sensitivity.Value = sensitivity;
         _exponent.Value = (decimal)exponent;
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(10) };
@@ -62,7 +68,7 @@ internal sealed class ThumbstickSettingsDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
         var controls = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
-        controls.Controls.AddRange(new Control[] { new Label { Text = "Sensitivity %", AutoSize = true }, _sensitivity,
+        controls.Controls.AddRange(new Control[] { new Label { Text = "Output mode", AutoSize = true }, _mode, new Label { Text = "Sensitivity %", AutoSize = true }, _sensitivity,
             new Label { Text = "Curve exponent", AutoSize = true }, _exponent });
         foreach (var preset in new[] { ("Responsive", .5m), ("Linear", 1m), ("Progressive", 2m) })
         {
@@ -87,6 +93,7 @@ internal sealed class ThumbstickSettingsDialog : Form
             AcceptButton = apply;
         }
         root.Controls.Add(bottom, 0, 3);
+        _mode.SelectedIndexChanged += (_, _) => _graph.Invalidate();
         _sensitivity.ValueChanged += (_, _) => _graph.Invalidate();
         _exponent.ValueChanged += (_, _) => _graph.Invalidate();
         _graph.Paint += (_, e) => Draw(e.Graphics);
@@ -110,10 +117,11 @@ internal sealed class ThumbstickSettingsDialog : Form
             {
                 if (_monitoring)
                 {
+                    if (_mode.SelectedIndex != (int)sample.Mode) _mode.SelectedIndex = (int)sample.Mode;
                     if (_sensitivity.Value != sample.Sensitivity) _sensitivity.Value = sample.Sensitivity;
                     if (_exponent.Value != (decimal)sample.Exponent) _exponent.Value = (decimal)sample.Exponent;
                 }
-                status = $"{sample.Profile} | Raw {sample.RawX}, {sample.RawY} | Mapped {sample.X:F2}, {sample.Y:F2}";
+                status = $"{sample.Profile} | {sample.Mode} | Raw {sample.RawX}, {sample.RawY} | Analog preview {sample.X:F2}, {sample.Y:F2}";
             }
             else status = _monitoring ? "No active vJoy sample." :
                 Volatile.Read(ref _testError) ?? "Read-only test: waiting for G13 input.";
@@ -176,7 +184,7 @@ internal sealed class ThumbstickSettingsDialog : Form
         if (report is null) return null;
         var mapped = ThumbstickMapper.Map(report.X, report.Y, _deadzone, _invertY, Sensitivity, CurveExponent);
         return new ThumbstickMonitorSample("Read-only preview", report.X, report.Y, mapped.X, mapped.Y,
-            Sensitivity, CurveExponent);
+            Sensitivity, CurveExponent, OutputMode);
     }
 
     private void Draw(Graphics g)
@@ -209,7 +217,7 @@ internal sealed class ThumbstickSettingsDialog : Form
             g.FillEllipse(raw, cx + radius * rx - 4, cy + radius * ry - 4, 8, 8);
             g.FillEllipse(output, cx + radius * (float)s.X - 5, cy + radius * (float)s.Y - 5, 10, 10);
         }
-        g.DrawString("Orange: raw   Blue: mapped", Font, text,
+        g.DrawString("Orange: raw   Blue: analog preview", Font, text,
             Math.Max(0, cx - radius), y + side + 5);
     }
 }

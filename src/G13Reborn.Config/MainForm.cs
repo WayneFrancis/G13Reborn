@@ -20,11 +20,11 @@ public sealed class MainForm : Form
     private readonly CheckBox _autoSwitch = new() { Text = "Auto-switch by foreground app", AutoSize = true };
     private readonly TextBox _associatedExecutables = new()
     {
-        Width = 295, PlaceholderText = "notepad.exe, kenshi_x64.exe"
+        Width = 295, PlaceholderText = "notepad.exe, minecraft-java.exe"
     };
     private readonly Label _activeProfileInfo = new()
     {
-        AutoSize = true, Text = "Active: --", Padding = new Padding(3, 7, 0, 0)
+        AutoSize = false, AutoEllipsis = true, Text = "Active forwarding: stopped"
     };
     private readonly ComboBox _devices = new() { Width = 330, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly Button _refresh = new() { Text = "Refresh", AutoSize = true };
@@ -141,7 +141,8 @@ public sealed class MainForm : Form
     private readonly ButtonReleaseGate _releaseGate = new();
     private G13InputReport? _lastReport;
     private DateTime _nextForegroundPoll = DateTime.MinValue;
-    private string? _foregroundName;
+    private string _profileReason = "Forwarding stopped";
+    private readonly AnalogProfileSwitchGate _analogSwitchGate = new();
     private G13InputReader? _reader;
     private G13DeviceInfo? _rgbOutputDevice;
     private G13DeviceInfo? _lcdOutputDevice;
@@ -186,7 +187,7 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
         _g13Workspace = root;
         _workspace.Controls.Add(root);
         BuildWorkspaceShell();
@@ -194,7 +195,7 @@ public sealed class MainForm : Form
         var profileBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         profileBar.Controls.AddRange(new Control[]
         {
-            TextLabel("Profile"), _profiles, _addProfile, _deleteProfile,
+            TextLabel("Editing / fallback"), _profiles, _addProfile, _deleteProfile,
             _saveProfile, _editMacros
         });
         root.Controls.Add(profileBar, 0, 0);
@@ -205,7 +206,7 @@ public sealed class MainForm : Form
         };
         associationBar.Controls.AddRange(new Control[]
         {
-            _autoSwitch, TextLabel("Profile executables"), _associatedExecutables, _activeProfileInfo
+            _autoSwitch, TextLabel("Profile executables"), _associatedExecutables
         });
         root.Controls.Add(associationBar, 0, 1);
 
@@ -301,13 +302,16 @@ public sealed class MainForm : Form
         };
         root.Controls.Add(_grid, 0, 6);
 
-        var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
+        var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
+        bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
         bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _activeProfileInfo.Dock = DockStyle.Fill;
         _status.Dock = DockStyle.Fill;
         _activity.Dock = DockStyle.Fill;
-        bottom.Controls.Add(_status, 0, 0);
-        bottom.Controls.Add(_activity, 0, 1);
+        bottom.Controls.Add(_activeProfileInfo, 0, 0);
+        bottom.Controls.Add(_status, 0, 1);
+        bottom.Controls.Add(_activity, 0, 2);
         root.Controls.Add(bottom, 0, 7);
 
         _profiles.SelectionChangeCommitted += (_, _) => ProfileSelected();
@@ -813,6 +817,8 @@ public sealed class MainForm : Form
         if (original?.JoystickActivation != true ||
             (arm && (selected?.File == null || original.JoystickTrialArmed))) return;
         // Use the effective forwarding profile, not a different selected profile.
+        bool wasRunning = _running;
+        string reviewedProfile = _running ? _activeProfile?.Name ?? _currentName : _currentName;
         bool analog = _running ? _effectiveProfile?.MinecraftAnalogMovement == true &&
             _effectiveProfile.ThumbstickMode == ThumbstickOutputMode.Analog :
             _minecraftAnalog && _thumbstickMode == ThumbstickOutputMode.Analog;
@@ -821,7 +827,7 @@ public sealed class MainForm : Form
             MessageBox.Show(this, "Desktop-controlled analog movement requires companion 0.21.0 or newer.");
             return;
         }
-        if (MessageBox.Show(this, arm ? "Arm saved vJoy bindings? " +
+        if (MessageBox.Show(this, arm ? $"Arm saved vJoy bindings for profile '{reviewedProfile}'? " +
             (original.AnalogArmOption ? (analog ? "Analog movement ON. " : "Analog movement OFF. ") : "") +
             "Release buttons and centre the stick before returning to gameplay. Follow server input rules." :
             "Disarm the active joystick bindings? Saved assignments are retained.",
@@ -843,6 +849,10 @@ public sealed class MainForm : Form
             }
             if (arm && fresh.AnalogArmOption != original.AnalogArmOption)
                 throw new InvalidOperationException("Companion capability changed. Refresh before arming.");
+            if (arm && (_running != wasRunning || _startingForwarding || _stoppingForwarding ||
+                !string.Equals(reviewedProfile, _running ? _activeProfile?.Name : _currentName,
+                    StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Forwarding profile changed during review. Review and arm again.");
             await MinecraftCompanionClient.ActivateJoystickAsync(_minecraftSession.Port, _minecraftSession.Token, target,
                 analog: arm && fresh.AnalogArmOption ? analog : null);
             var verified = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
@@ -1585,6 +1595,7 @@ public sealed class MainForm : Form
                 _macroDetector = new MacroTriggerDetector(effectiveProfile);
                 _lastReport = null;
                 _releaseGate.Clear();
+                _analogSwitchGate.Reset();
                 _vJoy = vjoy;
                 _reader = reader;
                 _rgbOutputDevice = rgb;
@@ -1596,6 +1607,7 @@ public sealed class MainForm : Form
                 _cancellation = cancellation;
             }
             _running = true;
+            _profileReason = "Starting with selected fallback";
             _nextForegroundPoll = DateTime.MinValue;
             _readTask = Task.Run(() => RunReaderAsync(reader, cancellation.Token));
             _status.Text = "Running: " + profile.Name +
@@ -1670,7 +1682,8 @@ public sealed class MainForm : Form
             G13InputReport safeReport = _releaseGate.Filter(report);
             if (_vJoy is not null)
             {
-                if (_activeProfile.ThumbstickMode == ThumbstickOutputMode.Analog)
+                if (_activeProfile.ThumbstickMode == ThumbstickOutputMode.Analog &&
+                    _analogSwitchGate.Allows(report.X, report.Y, _activeProfile.DeadzonePercent / 100.0))
                     _vJoy.Update(report.X, report.Y, _activeProfile.DeadzonePercent / 100.0,
                         _activeProfile.InvertY, _activeProfile.ThumbstickSensitivityPercent,
                         _activeProfile.ThumbstickCurveExponent);
@@ -1898,7 +1911,9 @@ public sealed class MainForm : Form
                 _nativeOutputEnabled = false;
                 _lastReport = null;
                 _releaseGate.Clear();
+                _analogSwitchGate.Reset();
             }
+            _profileReason = "Forwarding stopped";
             _status.Text = "Stopped. All injected keys/buttons released.";
         }
         finally { _stoppingForwarding = false; UpdateControlState(); }
@@ -1910,12 +1925,15 @@ public sealed class MainForm : Form
         if (_running && DateTime.UtcNow >= _nextForegroundPoll)
         {
             _nextForegroundPoll = DateTime.UtcNow.AddMilliseconds(300);
-            _foregroundName = ForegroundExecutable.TryGetName();
-            MappingProfile selected = ExecutableProfileMatcher.Resolve(
-                _document, _currentName, _foregroundName, _autoSwitch.Checked);
+            var foreground = ForegroundExecutable.Capture();
+            string previousName;
+            lock (_gate) previousName = _activeProfile?.Name ?? _currentName;
+            var decision = ExecutableProfileMatcher.ResolveForeground(
+                _document, _currentName, previousName, foreground, _autoSwitch.Checked);
+            _profileReason = decision.Reason;
             try
             {
-                SwitchActiveProfile(selected);
+                SwitchActiveProfile(decision.Profile);
             }
             catch (Exception ex)
             {
@@ -1927,6 +1945,7 @@ public sealed class MainForm : Form
         string? playingMacro;
         string activeLayerName;
         string stickMode;
+        bool waitingForNeutral;
         lock (_gate)
         {
             activeName = _activeProfile?.Name ?? "(stopped)";
@@ -1934,19 +1953,28 @@ public sealed class MainForm : Form
                 ? $" M{_activeLayer}" : "";
             playingMacro = _playingMacro;
             stickMode = _activeProfile is { } p ? ModeName(p.ThumbstickMode, p.MinecraftAnalogMovement) : "—";
+            waitingForNeutral = _vJoy != null && _activeProfile?.ThumbstickMode == ThumbstickOutputMode.Analog &&
+                _analogSwitchGate.WaitingForNeutral;
         }
-        _activeProfileInfo.Text = "Active: " + activeName + activeLayerName + " | " + stickMode;
-        if (_running && _autoSwitch.Checked) _activeProfileInfo.Text += " | " + (_foregroundName ?? "unknown app");
+        _activeProfileInfo.Text = _running
+            ? "Active forwarding: " + activeName + activeLayerName + " | " + stickMode +
+                " | " + _profileReason + (waitingForNeutral ? " | Centre stick" : "")
+            : "Active forwarding: stopped";
         _forwardingStatus.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
             _running ? "Running: " + activeName + activeLayerName : "Stopped";
         if (_running)
         {
             MappingProfile? active;
             lock (_gate) active = _activeProfile;
-            var warnings = active == null ? Array.Empty<string>() :
-                ForwardingOutputPolicy.Warnings(new[] { active }, _nativeOutputEnabled, _vJoy != null).ToArray();
+            var warnings = active == null ? new List<string>() :
+                ForwardingOutputPolicy.Warnings(new[] { active }, _nativeOutputEnabled, _vJoy != null).ToList();
+            var snapshot = _minecraftSession.Snapshot;
+            if (active != null && snapshot?.AnalogArmOption == true && snapshot.JoystickTrialArmed &&
+                snapshot.AnalogMovementEnabled != (active.ThumbstickMode == ThumbstickOutputMode.Analog &&
+                    active.MinecraftAnalogMovement))
+                warnings.Add("Minecraft analog arm differs from active profile (last read). Refresh, then disarm/re-arm if needed.");
             _outputWarning.Text = string.Join(Environment.NewLine, warnings);
-            _outputWarning.Visible = warnings.Length > 0;
+            _outputWarning.Visible = warnings.Count > 0;
         }
         else _outputWarning.Visible = false;
         if (_trayIcon?.Visible == true) RefreshTrayState();
@@ -2068,6 +2096,7 @@ public sealed class MainForm : Form
             _vJoy?.UpdateButtons(0);
 
             _releaseGate.BlockCurrentlyHeld(_lastReport);
+            _analogSwitchGate.Block();
             _vJoy?.Update(127, 128, .10, false);
             _activeProfile = selected.Clone(selected.Name);
             _activeLayer = 1;
@@ -2080,8 +2109,7 @@ public sealed class MainForm : Form
                 _activeProfile.UseMappingLayers ? 1 : 0);
         }
 
-        _status.Text = $"Switched to '{selected.Name}' for " +
-            (_foregroundName ?? "an unknown application") + ".";
+        _status.Text = $"Switched to '{selected.Name}'. " + _profileReason + ".";
         _nextLcdWrite = DateTime.MinValue;
         ApplyProfileRgb(selected);
     }

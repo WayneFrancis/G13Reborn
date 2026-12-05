@@ -133,17 +133,15 @@ Protocol background: https://github.com/golgote/G13 and https://github.com/cavef
 3. In **Profile executables**, enter one or more executable file names separated by commas, such as `notepad.exe, kenshi_x64.exe`. Enter **file names only**, not paths or window titles.
 4. Tick **Auto-switch by foreground app** and click **Save profile**.
 5. Select the **manual fallback profile** in the top-left dropdown, then enable an output type and click **Start forwarding**.
-6. Switch to the matching application. The **Active:** label displays the profile in use. When you focus G13Reborn or an unassigned program, the selected manual profile is used instead.
+6. Switch to the matching application. **Editing / fallback** remains the selected editor; **Active forwarding** shows the actual profile, thumbstick mode and selection reason. A known unassigned program uses the fallback. G13Reborn windows (including dialogs) and unavailable foreground information retain the current active profile; they do not suspend forwarding.
 
-The app polls the foreground executable about every 300 ms. Associations
-are case-insensitive and are validated to ensure the same executable cannot
-be assigned to multiple profiles. Automatic switching is **off by default**
-when importing an existing profiles.json file.
+For Minecraft Java, enter the reserved association **`minecraft-java.exe`** instead of generic `javaw.exe` or `java.exe`. This recognizes Java processes with a Minecraft or All the Mods 10 game-window title and takes precedence over generic Java associations. It is a heuristic, not authenticated process identity; custom titles may need a future rule. Existing generic Java associations are unchanged, so remove them from a Minecraft-only profile if you want it restricted. Select a different manual fallback if you do not want that profile used in unrelated programs.
+
+The app polls about every 300 ms. Associations are case-insensitive, unique across profiles and opt-in. The reserved token uses existing profile storage, with no migration.
 
 **Input safety:** When changing profiles, previously simulated keyboard/mouse
-keys are released, vJoy buttons are cleared, and any physically held G13
-buttons are ignored until they are released and pressed again. The analog
-thumbstick continues using the newly active profile's deadzone/inversion.
+keys are released, macros cancelled, vJoy buttons and axes centred, and any physically held G13
+buttons are ignored until released and pressed again. A newly active analog mode waits for a fresh physical neutral sample before forwarding axes. Digital mode uses its existing neutral gate. Minecraft arming remains explicit; switching does not arm or disarm the companion. A last-read analog-arm mismatch warning recommends refreshing and explicitly disarming/re-arming if needed.
 
 ## vJoy restart regression check
 
@@ -734,7 +732,7 @@ Both normal and maintenance launches use a shared per-session mutex. Close older
 
 ### Cross-device assignment conflicts
 
-Select **Assignment conflicts...** in the workspace sidebar. Choose a G13 M-layer and K8850 layer independently, or follow the current active/editor selection. If the K8850 editor has not been opened, its saved active profile is loaded without scanning hardware (layer 1 by default). The report shows the actual profile/layer names, compares configured outputs regardless of forwarding enablement, and lists potential overlapping assignment pairs. Refresh explicitly after changing assignments. G13 foreground auto-switch may select its fallback while this dialog has focus; the initial snapshot is captured before showing the window.
+Select **Assignment conflicts...** in the workspace sidebar. Choose a G13 M-layer and K8850 layer independently, or follow the current active/editor selection. If the K8850 editor has not been opened, its saved active profile is loaded without scanning hardware (layer 1 by default). The report shows the actual profile/layer names, compares configured outputs regardless of forwarding enablement, and lists potential overlapping assignment pairs. Refresh explicitly after changing assignments. G13Reborn-owned dialog focus retains the current active profile; the initial snapshot is captured before showing the window.
 
 Common single keyboard keys, modifier chords, mouse buttons and wheel directions are compared conservatively. Different modifiers and physical modifier-side ambiguity are shown separately; the observed K8850 Language 5/F24 Minecraft alias is not claimed to be Windows equivalence. Raw single-key hex assignments are decoded locally. The comparison is advisory: sharing a key may be intentional; G13 game delivery, K8850 physical active layer, hardware contents, timing and game context are not verified. The coverage pane lists uncomparable assignments such as macros, sequences, vJoy, unsupported keys and invalid drafts. It does not expand macros, detect standalone modifier conflicts, check same-device duplicates, scan all layers automatically or read live Minecraft bindings. No input injection, upload, profile write or automatic edit occurs.
 

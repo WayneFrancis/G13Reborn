@@ -167,6 +167,47 @@ G13InputReport.TryParse(new byte[] { 1, 127, 127, 0, 0, 0, 0, 0 }, out var empty
 heldGate.Filter(emptyReport!);
 Check(heldGate.Filter(g2!).IsPhysicalBitPressed(1),
     "previously held key may trigger once physically released and pressed again");
+// Foreground identity is separate from the editor/fallback selection.
+var minecraftSwitchProfile = MappingProfile.CreateDefault("Minecraft Java");
+minecraftSwitchProfile.ExecutableNames.Add(ExecutableProfileMatcher.MinecraftJavaAssociation);
+var genericJavaSwitchProfile = MappingProfile.CreateDefault("Generic Java");
+genericJavaSwitchProfile.ExecutableNames.Add("javaw.exe");
+autoprofiles.Profiles.Add(minecraftSwitchProfile);
+autoprofiles.Profiles.Add(genericJavaSwitchProfile);
+ProfileStore.Validate(autoprofiles);
+ForegroundProfileDecision SelectForeground(ForegroundApplication foreground, bool auto = true) =>
+    ExecutableProfileMatcher.ResolveForeground(autoprofiles, "Fallback", "Game", foreground, auto);
+Check(SelectForeground(new("javaw.exe", "Minecraft* 1.21.1 - Multiplayer")).Profile == minecraftSwitchProfile,
+    "Minecraft window-specific association precedes generic Java");
+Check(SelectForeground(new("JAVA.EXE", "All the Mods 10 - ATM10")).Profile == minecraftSwitchProfile,
+    "ATM10 title recognized for Java executable");
+Check(SelectForeground(new("javaw.exe", "Other Java application")).Profile == genericJavaSwitchProfile &&
+    SelectForeground(new("javaw.exe", "Minecraft Launcher")).Profile == genericJavaSwitchProfile,
+    "unrelated Java and launcher do not match Minecraft-specific profile");
+Check(SelectForeground(new("notepad.exe", "Minecraft")).Profile == gameProfile,
+    "window title alone does not identify Minecraft");
+Check(SelectForeground(new("minecraft-java.exe", "Minecraft")).Profile == fallbackProfile,
+    "reserved association cannot match a real executable by filename");
+Check(SelectForeground(new(null, IsOwnProcess: true)).Profile == gameProfile &&
+    SelectForeground(new(null)).Profile == gameProfile,
+    "own windows and unavailable foreground preserve active profile");
+Check(SelectForeground(new("explorer.exe")).Profile == fallbackProfile &&
+    SelectForeground(new("javaw.exe", "Minecraft"), false).Profile == fallbackProfile,
+    "known unmatched and manual mode choose fallback");
+Check(autoprofiles.SelectedProfile == "Fallback" &&
+    SelectForeground(new("notepad.exe")).Reason.Contains("matched"),
+    "foreground resolution leaves selected editor unchanged and explains match");
+var profileAnalogGate = new AnalogProfileSwitchGate();
+Check(profileAnalogGate.Allows(255, 128, .10), "analog startup remains unchanged");
+profileAnalogGate.Block();
+Check(!profileAnalogGate.Allows(255, 128, .10) && profileAnalogGate.WaitingForNeutral,
+    "profile transition blocks deflected analog");
+Check(!profileAnalogGate.Allows(127, 128, .10) && !profileAnalogGate.WaitingForNeutral,
+    "fresh neutral report clears gate while still commanding centre");
+Check(profileAnalogGate.Allows(255, 128, .10), "analog resumes after neutral");
+profileAnalogGate.Block();
+profileAnalogGate.Reset();
+Check(profileAnalogGate.Allows(255, 128, .10), "stop/start resets transition gate");
 Console.WriteLine("Automatic profile switching tests passed.");
 
 

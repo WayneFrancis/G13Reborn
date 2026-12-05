@@ -62,6 +62,24 @@ final class MultiClickTrial {
     private ClientPacketListener connection;
     private Screen previousScreen;
     private boolean analogEnabled;
+    private final ManagedActivationLease managed = new ManagedActivationLease();
+    ManagedActivationLease managed() { return managed; }
+    boolean renewManaged(Minecraft mc, AnalogArmRequest request) {
+        if (!armed() || world == null || world != mc.level || connection != mc.getConnection() ||
+            InventoryButtonTrial.uniqueSlot(device) != device.slot()) {
+            cancel("Managed input stopped: world or device changed.");
+            return false;
+        }
+        long now = System.nanoTime();
+        boolean wasActive = managed.active(now);
+        if (!managed.renew(request, now)) return false;
+        if (!wasActive) resetGates();
+        return true;
+    }
+    void suspendManaged() {
+        managed.suspend();
+        resetGates();
+    }
     private final AnalogMovementGate analogGate = new AnalogMovementGate();
     private int analogTicks;
     private float lastX, lastY;
@@ -93,7 +111,7 @@ final class MultiClickTrial {
     // Called only by authorized game-thread live saves. Never activates an unarmed device.
     int saveAndReplace(Minecraft mc, JoystickObservation.Identity identity,
                        JoystickBindingStore store, Map<Integer, ClickAssignmentPlan.Assignment> plan) throws java.io.IOException {
-        if (!activeFor(identity) || !pending.isEmpty() ||
+        if (managed.managed() || !activeFor(identity) || !pending.isEmpty() ||
             InventoryButtonTrial.uniqueSlot(identity) != identity.slot() ||
             (world != null && (world != mc.level || connection != mc.getConnection()))) return 409;
         List<Binding> next;
@@ -115,9 +133,10 @@ final class MultiClickTrial {
         else status = "Saved and replaced active plan; release buttons before using new assignments.";
         return 200;
     }
-    String status() { return status; }
+    String status() { return managed.managed() && !managed.active(System.nanoTime()) ?
+        "Managed input suspended; waiting for forwarding." : status; }
     String report() {
-        var out = new StringBuilder(status).append('\n')
+        var out = new StringBuilder(status()).append('\n')
             .append("Analog movement: ").append(analogEnabled ? "enabled" : "disabled")
             .append(" | active samples: ").append(analogTicks)
             .append(" | merged movement samples: ").append(AnalogMovementOverlay.mergedSamples())
@@ -233,6 +252,7 @@ final class MultiClickTrial {
         for (Binding b : pending)
             if (b.mapping.clickCount > 0) b.mapping.clickCount--;
         pending.clear();
+        managed.revoke();
         analogEnabled = false;
         resetGates();
         device = null;
@@ -277,6 +297,10 @@ final class MultiClickTrial {
             if (world == null) { world = mc.level; connection = currentConnection; }
             if (world != mc.level || connection != currentConnection) {
                 cancel("Multiple actions cancelled: world or connection changed."); return;
+            }
+            if (managed.managed() && !managed.active(System.nanoTime())) {
+                resetGates();
+                return;
             }
             if (mc.screen != previousScreen) {
                 previousScreen = mc.screen;

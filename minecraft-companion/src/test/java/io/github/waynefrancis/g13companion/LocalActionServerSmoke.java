@@ -38,6 +38,27 @@ public final class LocalActionServerSmoke {
         check(AnalogArmRequest.parse(arm + "\nanalog=maybe") == null &&
             AnalogArmRequest.parse(arm + "\nanalog=on\n") == null,
             "Reject invalid analog option and trailing fields");
+        var managedLease = new ManagedActivationLease();
+        var managedRequest = ManagedActivationLease.parseRun("managed-run" + arm.substring(3) + "\nanalog=on");
+        check(managedRequest != null && managedRequest.analog() &&
+            ManagedActivationLease.parseRun("managed-run" + arm.substring(3)) == null,
+            "Managed run requires explicit valid analog mode");
+        check(!managedLease.start(managedRequest, 0) && !managedLease.renew(managedRequest, 0),
+            "No lease without explicit grant");
+        managedLease.grant();
+        check(managedLease.start(managedRequest, 10) && managedLease.active(11),
+            "Grant permits one managed start");
+        check(!managedLease.active(10 + ManagedActivationLease.DURATION),
+            "Lease expires without heartbeat");
+        check(!managedLease.renew(AnalogArmRequest.parse(arm), 12),
+            "A different mode/plan cannot renew");
+        check(managedLease.renew(managedRequest, 20) && managedLease.active(21),
+            "Existing authorized plan can resume");
+        managedLease.suspend();
+        check(!managedLease.active(21) && managedLease.managed(), "Suspend retains authorization but blocks input");
+        managedLease.revoke();
+        check(!managedLease.granted() && !managedLease.renew(managedRequest, 22) &&
+            !managedLease.start(managedRequest, 22), "Revocation prevents reactivation");
         var analog = new AnalogMovementGate();
         check(analog.sample(true, 0, -1).forward() == 0, "Analog requires neutral before movement");
         check(analog.sample(true, 0, 0).forward() == 0 && !analog.requiresNeutral(), "Analog neutral unlocks");

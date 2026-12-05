@@ -49,6 +49,43 @@ final class LiveJoystickBindings {
         return result;
     }
 
+    // Managed commands may run in focused gameplay, but only with an explicit
+    // pairing-session grant. They never replace a manual arm or write a plan.
+    static int manage(Minecraft mc, InventoryButtonTrial controller, String command) throws IOException {
+        var trial = controller.multi();
+        var lease = trial.managed();
+        if (command.equals("managed-disarm")) {
+            if (lease.managed()) controller.cancel("Managed input explicitly disarmed.");
+            else lease.revoke();
+            return 200;
+        }
+        if (!lease.granted()) return 403;
+        if (command.equals("managed-suspend")) {
+            if (lease.managed()) trial.suspendManaged();
+            return 200;
+        }
+        var request = ManagedActivationLease.parseRun(command);
+        if (request == null) return 400;
+        if (!mc.isWindowActive() || mc.level == null || mc.player == null || mc.getConnection() == null)
+            return 409;
+        if (lease.managed()) return trial.renewManaged(mc, request) ? 200 : 409;
+        if (!lease.canStart() || controller.armed()) return 409;
+        for (Device d : devices(mc)) {
+            if (!d.store.fingerprint().equals(request.device()) ||
+                !d.identity.name().equals("vJoy Device") || (request.analog() && d.identity.axes() < 2)) continue;
+            var plan = d.store.load();
+            if (plan.isEmpty() || !JoystickBindingStore.digest(d.store.encode(plan)).equals(request.revision())) return 409;
+            if (!controller.armSaved(mc, d.identity, plan)) return 409;
+            trial.setAnalogEnabled(request.analog());
+            if (!lease.start(request, System.nanoTime())) {
+                controller.cancel("Managed authorization unavailable.");
+                return 409;
+            }
+            return 200;
+        }
+        return 409;
+    }
+
     // Activation is intentionally read-only with respect to the binding store.
     // Only the explicit save route may modify persisted assignments.
     static int activate(Minecraft mc, InventoryButtonTrial controller, byte[] body) throws IOException {
@@ -66,6 +103,7 @@ final class LiveJoystickBindings {
             if (plan.isEmpty() || !JoystickBindingStore.digest(d.store.encode(plan)).equals(request.revision())) return 409;
             if (request.analog() && (!d.identity.name().equals("vJoy Device") || d.identity.axes() < 2)) return 409;
             if (!controller.armSaved(mc, d.identity, plan)) return 409;
+            controller.multi().managed().revoke();
             controller.multi().setAnalogEnabled(request.analog());
             return 200;
         }

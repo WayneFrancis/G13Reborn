@@ -46,6 +46,7 @@ public final class CompanionMod {
 
     private void clientPreTick(ClientTickEvent.Pre event) {
         Minecraft client = Minecraft.getInstance();
+        if (inventoryTrial.multi().managed().granted() && server() == null) revokeManaged();
         inventoryTrial.preTick(client);
     }
     private void clientTick(ClientTickEvent.Post event) { inventoryTrial.postTick(Minecraft.getInstance()); }
@@ -70,8 +71,25 @@ public final class CompanionMod {
     }
 
     void stop() {
+        revokeManaged();
         joystickEditSession = null;
         if (server != null) { server.close(); server = null; }
+    }
+
+    boolean managedAllowed() { return server() != null && inventoryTrial.multi().managed().granted(); }
+
+    void revokeManaged() {
+        if (inventoryTrial.multi().managed().managed())
+            inventoryTrial.cancel("Managed pairing permission revoked.");
+        else inventoryTrial.multi().managed().revoke();
+    }
+
+    void toggleManaged() {
+        Minecraft client = Minecraft.getInstance();
+        if (managedAllowed()) revokeManaged();
+        else if (server() != null && !inventoryTrial.armed() &&
+            client.level == null && client.getConnection() == null && client.screen instanceof PairingScreen)
+            inventoryTrial.multi().managed().grant();
     }
 
     boolean liveJoystickEditsEnabled() {
@@ -185,9 +203,15 @@ public final class CompanionMod {
         client.execute(() -> {
             if (future.isDone()) return;
             try {
-                if (server != session || !session.running() || !joystickEditAllowed(client)) {
+                if (server != session || !session.running()) {
                     future.complete(403); return;
                 }
+                String command = new String(body, java.nio.charset.StandardCharsets.US_ASCII);
+                if (command.startsWith("managed-")) {
+                    future.complete(LiveJoystickBindings.manage(client, inventoryTrial, command));
+                    return;
+                }
+                if (!joystickEditAllowed(client)) { future.complete(403); return; }
                 future.complete(LiveJoystickBindings.activate(client, inventoryTrial, body));
             } catch (IOException | RuntimeException e) { future.completeExceptionally(e); }
         });
@@ -237,6 +261,10 @@ public final class CompanionMod {
         root.addProperty("liveJoystickEditsEnabled", liveJoystickEditsEnabled());
         root.addProperty("joystickActivation", true);
         root.addProperty("analogArmOption", true);
+        root.addProperty("managedActivation", true);
+        root.addProperty("managedAllowed", managedAllowed());
+        root.addProperty("managedArmed", inventoryTrial.multi().managed().managed());
+        root.addProperty("managedActive", inventoryTrial.multi().managed().active(System.nanoTime()));
         root.addProperty("analogMovementEnabled", inventoryTrial.multi().armed() && inventoryTrial.multi().analogEnabled());
         root.addProperty("joystickTrialArmed", inventoryTrial.armed());
         root.addProperty("joystickTrialStatus", display(inventoryTrial.status(), "Unknown", 1024));

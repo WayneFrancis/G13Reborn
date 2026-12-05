@@ -208,6 +208,17 @@ Check(profileAnalogGate.Allows(255, 128, .10), "analog resumes after neutral");
 profileAnalogGate.Block();
 profileAnalogGate.Reset();
 Check(profileAnalogGate.Allows(255, 128, .10), "stop/start resets transition gate");
+gameProfile.ManageMinecraftActivation = true;
+Check(gameProfile.Clone("Managed copy").ManageMinecraftActivation, "Managed preference survives runtime clone");
+Check(!fallbackProfile.ManageMinecraftActivation, "Managed mode defaults off");
+var gameForeground = new ForegroundApplication("javaw.exe", "Minecraft 1.21.1");
+Check(ManagedMinecraftPolicy.Eligible(gameProfile, true, true, gameForeground) &&
+    !ManagedMinecraftPolicy.Eligible(gameProfile, false, true, gameForeground) &&
+    !ManagedMinecraftPolicy.Eligible(gameProfile, true, false, gameForeground) &&
+    !ManagedMinecraftPolicy.Eligible(fallbackProfile, true, true, gameForeground) &&
+    !ManagedMinecraftPolicy.Eligible(gameProfile, true, true, new("notepad.exe")),
+    "Managed activation requires opt-in, forwarding, vJoy and recognized Minecraft");
+gameProfile.ManageMinecraftActivation = false;
 Console.WriteLine("Automatic profile switching tests passed.");
 
 

@@ -265,6 +265,7 @@ public final class CompanionMod {
         root.addProperty("managedAllowed", managedAllowed());
         root.addProperty("managedArmed", inventoryTrial.multi().managed().managed());
         root.addProperty("managedActive", inventoryTrial.multi().managed().active(System.nanoTime()));
+        root.addProperty("managedWorldReady", connectedWorld(client));
         root.addProperty("analogMovementEnabled", inventoryTrial.multi().armed() && inventoryTrial.multi().analogEnabled());
         root.addProperty("joystickTrialArmed", inventoryTrial.armed());
         root.addProperty("joystickTrialStatus", display(inventoryTrial.status(), "Unknown", 1024));

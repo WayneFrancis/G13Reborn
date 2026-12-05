@@ -17,7 +17,9 @@ internal sealed record CompanionSnapshot(string MinecraftVersion, string LoaderV
     IReadOnlyList<CompanionJoystickDevice>? JoystickDevices = null,
     bool LiveJoystickEdits = false, bool LiveJoystickEditsEnabled = false,
     bool JoystickActivation = false, bool JoystickTrialArmed = false, string JoystickTrialStatus = "",
-    bool AnalogArmOption = false, bool AnalogMovementEnabled = false);
+    bool AnalogArmOption = false, bool AnalogMovementEnabled = false,
+    bool ManagedActivation = false, bool ManagedAllowed = false, bool ManagedArmed = false,
+    bool ManagedActive = false, bool ManagedWorldReady = false);
 
 internal sealed record CompanionJoystickDevice(string Id, string Name, string Path,
     string Revision, JoystickBindingFile? File, string? Error, string ActiveRevision = "")
@@ -109,6 +111,20 @@ internal static class MinecraftCompanionClient
         using var doc = JsonDocument.Parse(reply);
         UniqueObject(doc.RootElement);
         if (Field(doc.RootElement, "status", 32) != "applied") throw new InvalidDataException("Activation acknowledgment invalid.");
+    }
+
+    internal static string ManagedRunCommand(CompanionJoystickDevice device, bool analog) =>
+        "managed-run\n" + device.Id + "\n" + device.Revision + "\nanalog=" + (analog ? "on" : "off");
+
+    internal static async Task ManageJoystickAsync(int port, string token, string command,
+        CancellationToken cancellationToken = default)
+    {
+        var reply = await RequestAsync(port, token, Encoding.ASCII.GetBytes(command), cancellationToken,
+            "joystick-activation").ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(reply);
+        UniqueObject(doc.RootElement);
+        if (Field(doc.RootElement, "status", 32) != "applied")
+            throw new InvalidDataException("Managed activation acknowledgment invalid.");
     }
 
     private static async Task<byte[]> RequestAsync(int port, string token, byte[]? edit,
@@ -276,7 +292,9 @@ internal static class MinecraftCompanionClient
             OptionalBool(root, "liveJoystickEdits"), OptionalBool(root, "liveJoystickEditsEnabled"),
             OptionalBool(root, "joystickActivation"), OptionalBool(root, "joystickTrialArmed"),
             root.TryGetProperty("joystickTrialStatus", out _) ? Field(root, "joystickTrialStatus", 1024, allowEmpty: true) : "",
-            OptionalBool(root, "analogArmOption"), OptionalBool(root, "analogMovementEnabled"));
+            OptionalBool(root, "analogArmOption"), OptionalBool(root, "analogMovementEnabled"),
+            OptionalBool(root, "managedActivation"), OptionalBool(root, "managedAllowed"),
+            OptionalBool(root, "managedArmed"), OptionalBool(root, "managedActive"), OptionalBool(root, "managedWorldReady"));
     }
 
     private static bool OptionalBool(JsonElement obj, string name)

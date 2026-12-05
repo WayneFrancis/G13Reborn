@@ -95,6 +95,7 @@ public sealed class MainForm : Form
     private bool _stoppingForwarding;
     private AssignmentReferenceWindow? _assignmentReference;
     private readonly MinecraftCompanionSession _minecraftSession = new();
+    private readonly CheckBox _manageMinecraft = new() { Text = "Manage Minecraft activation", AutoSize = true };
     private readonly Button _minecraftRefresh = new() { Text = "Refresh Minecraft", AutoSize = true };
     private readonly Button _minecraftArm = new() { Text = "Arm saved bindings", AutoSize = true };
     private readonly Button _minecraftDisarm = new() { Text = "Disarm", AutoSize = true };
@@ -102,6 +103,14 @@ public sealed class MainForm : Form
     private string _stickForward = "W", _stickBackward = "S", _stickLeft = "A", _stickRight = "D";
     private readonly Label _minecraftState = new() { AutoSize = true, Text = "Minecraft: not read" };
     private bool _minecraftBusy;
+    private bool _managedBusy, _managedBlocked, _managedMayBeActive, _managedExplicitlyStopped;
+    private CompanionJoystickDevice? _managedDevice;
+    private bool _managedAnalog;
+    private string _managedToken = "";
+    private int _managedPort;
+    private DateTime _nextManagedPoll = DateTime.MinValue;
+    private string _managedStatus = "";
+    private bool _companionDialogOpen;
     private readonly Button _hideToTray = new() { Text = "Hide to tray...", Width = 174, Height = 30 };
     private NotifyIcon? _trayIcon;
     private ContextMenuStrip? _trayMenu;
@@ -238,7 +247,7 @@ public sealed class MainForm : Form
         });
         root.Controls.Add(layersBar, 0, 4);
         var minecraftBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        minecraftBar.Controls.AddRange(new Control[] { _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftState });
+        minecraftBar.Controls.AddRange(new Control[] { _manageMinecraft, _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftState });
         root.Controls.Add(minecraftBar, 0, 5);
         _minecraftRefresh.Click += async (_, _) => await RefreshMinecraftAsync();
         _minecraftArm.Click += async (_, _) => await ActivateMinecraftAsync(true);
@@ -341,6 +350,7 @@ public sealed class MainForm : Form
         _deadzone.ValueChanged += (_, _) => MarkDirty();
         _invertY.CheckedChanged += (_, _) => MarkDirty();
         _thumbstick.Click += (_, _) => ShowThumbstickSettings();
+        _manageMinecraft.CheckedChanged += (_, _) => MarkDirty();
         _autoSwitch.CheckedChanged += (_, _) => MarkDirty();
         _associatedExecutables.TextChanged += (_, _) => MarkDirty();
         _enableLayers.CheckedChanged += (_, _) =>
@@ -463,9 +473,15 @@ public sealed class MainForm : Form
         var companion = new Button { Text = "Minecraft companion...", Width = 174, Height = 30 };
         companion.Click += (_, _) =>
         {
-            if (_minecraftBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
-            using var dialog = new MinecraftCompanionDialog(_minecraftSession);
-            dialog.ShowDialog(this);
+            if (_minecraftBusy || _managedBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
+            _companionDialogOpen = true;
+            try
+            {
+                using var dialog = new MinecraftCompanionDialog(_minecraftSession);
+                dialog.ShowDialog(this);
+            }
+            finally { _companionDialogOpen = false; }
+            ResetManagedAttempt();
             RenderMinecraftState();
         };
         sidebar.Controls.Add(companion);
@@ -564,6 +580,7 @@ public sealed class MainForm : Form
             _thumbstickCurve = profile.ThumbstickCurveExponent;
             _thumbstickMode = profile.ThumbstickMode;
             _minecraftAnalog = profile.MinecraftAnalogMovement;
+            _manageMinecraft.Checked = profile.ManageMinecraftActivation;
             _stickForward = profile.ThumbstickForward; _stickBackward = profile.ThumbstickBackward;
             _stickLeft = profile.ThumbstickLeft; _stickRight = profile.ThumbstickRight;
             UpdateThumbstickCaption();
@@ -785,21 +802,26 @@ public sealed class MainForm : Form
         bool ready = !_minecraftBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
         var snapshot = _minecraftSession.Snapshot;
         var device = MinecraftCompanionView.UniqueVJoy(snapshot);
-        _minecraftRefresh.Enabled = ready;
+        _minecraftRefresh.Enabled = ready && !_managedBusy;
         _minecraftAction.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
-        _minecraftArm.Enabled = ready && snapshot?.JoystickActivation == true &&
+        bool managed = _managedDevice != null || snapshot?.ManagedAllowed == true || snapshot?.ManagedArmed == true;
+        _minecraftArm.Enabled = ready && !_managedBusy && !managed && snapshot?.JoystickActivation == true &&
             !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
-        _minecraftDisarm.Enabled = ready && snapshot?.JoystickActivation == true && snapshot.JoystickTrialArmed;
+        _minecraftDisarm.Enabled = ready && !_managedBusy && (managed ||
+            (snapshot?.JoystickActivation == true && snapshot.JoystickTrialArmed));
     }
 
     private async Task RefreshMinecraftAsync()
     {
-        if (_minecraftBusy || !MinecraftPaired) return;
+        if (_minecraftBusy || _managedBusy || !MinecraftPaired) return;
         _minecraftBusy = true; RenderMinecraftState();
         try
         {
-            _minecraftSession.Snapshot = await MinecraftCompanionClient.ReadActionsAsync(
-                _minecraftSession.Port, _minecraftSession.Token);
+            var fresh = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
+            _minecraftSession.Snapshot = fresh;
+            if (!fresh.ManagedArmed) { _managedDevice = null; _managedMayBeActive = false; }
+            if (!fresh.ManagedAllowed) _managedExplicitlyStopped = false;
+            ResetManagedAttempt();
         }
         catch (Exception e)
         {
@@ -811,7 +833,13 @@ public sealed class MainForm : Form
 
     private async Task ActivateMinecraftAsync(bool arm)
     {
-        if (_minecraftBusy || !MinecraftPaired) return;
+        if (_minecraftBusy || _managedBusy || !MinecraftPaired) return;
+        if (!arm && (_managedDevice != null || _minecraftSession.Snapshot?.ManagedAllowed == true ||
+            _minecraftSession.Snapshot?.ManagedArmed == true))
+        {
+            await DisarmManagedAsync();
+            return;
+        }
         var original = _minecraftSession.Snapshot;
         var selected = MinecraftCompanionView.UniqueVJoy(original);
         if (original?.JoystickActivation != true ||
@@ -877,6 +905,173 @@ public sealed class MainForm : Form
                 " | " + (_minecraftSession.Snapshot?.JoystickTrialStatus ?? "Read failed; saved data unknown, not deleted.");
         }
         finally { _minecraftBusy = false; RenderMinecraftState(); }
+    }
+
+    private void ResetManagedAttempt()
+    {
+        _managedBlocked = false;
+        _nextManagedPoll = DateTime.MinValue;
+    }
+
+    private MappingProfile? ManagedCandidate()
+    {
+        MappingProfile? active;
+        lock (_gate) active = _activeProfile;
+        if (!_running || _startingForwarding || _stoppingForwarding || _vJoy == null ||
+            active?.ManageMinecraftActivation != true) return null;
+        var foreground = ForegroundExecutable.Capture();
+        if (!ManagedMinecraftPolicy.Eligible(active, true, true, foreground)) return null;
+        // Do not authorize the previous profile in the interval before the
+        // foreground-switch polling tick catches up with the new window.
+        if (_autoSwitch.Checked && !string.Equals(active.Name,
+            ExecutableProfileMatcher.ResolveForeground(_document, _currentName, active.Name, foreground, true).Profile.Name,
+            StringComparison.OrdinalIgnoreCase)) return null;
+        return active;
+    }
+
+    private async Task DisarmManagedAsync()
+    {
+        if (MessageBox.Show(this, "Revoke profile-managed Minecraft authorization? To enable it again, grant permission in Minecraft's pairing screen while disconnected.",
+            "Minecraft managed activation", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        _managedBlocked = true;
+        _managedExplicitlyStopped = true;
+        _minecraftBusy = true;
+        RenderMinecraftState();
+        try
+        {
+            await MinecraftCompanionClient.ManageJoystickAsync(_minecraftSession.Port, _minecraftSession.Token, "managed-disarm");
+            _managedDevice = null;
+            _managedMayBeActive = false;
+            var fresh = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
+            _minecraftSession.Snapshot = fresh;
+            if (fresh.ManagedAllowed || fresh.ManagedArmed) throw new InvalidDataException("Managed revocation not verified.");
+            _managedExplicitlyStopped = false; // server now prevents any managed reactivation
+            _managedStatus = "Managed input disarmed; permission revoked.";
+        }
+        catch (Exception e) { _managedStatus = "Disarm not verified; no renewal; lease expires. " + e.Message; }
+        finally { _minecraftBusy = false; RenderMinecraftState(); }
+    }
+
+    // UI-thread serial worker. No background discovery: use only the user's
+    // saved pairing and only the explicitly opted-in active forwarding profile.
+    private async Task RefreshManagedMinecraftAsync()
+    {
+        if (_managedBusy || _minecraftBusy || _companionDialogOpen || IsDisposed ||
+            DateTime.UtcNow < _nextManagedPoll) return;
+        _nextManagedPoll = DateTime.UtcNow.AddMilliseconds(500);
+        if (_managedPort != _minecraftSession.Port || _managedToken != _minecraftSession.Token)
+        {
+            _managedPort = _minecraftSession.Port;
+            _managedToken = _minecraftSession.Token;
+            _managedDevice = null;
+            _managedMayBeActive = false;
+            _managedBlocked = false;
+            _managedExplicitlyStopped = false;
+            _managedStatus = "";
+        }
+        var candidate = ManagedCandidate();
+        if (candidate == null && !_managedMayBeActive) return;
+        if (!MinecraftPaired)
+        {
+            _managedStatus = "Managed input: pair with Minecraft first.";
+            return;
+        }
+        if ((_managedBlocked || _managedExplicitlyStopped) && !_managedMayBeActive) return;
+        _managedBusy = true;
+        UpdateMinecraftControls();
+        int port = _managedPort;
+        string token = _managedToken;
+        try
+        {
+            if (candidate == null || _managedBlocked || _managedExplicitlyStopped ||
+                (_managedDevice != null && _managedAnalog != ManagedMinecraftPolicy.Analog(candidate)))
+            {
+                if (_managedMayBeActive)
+                {
+                    // Never issue a renewal following a failed suspend. The
+                    // last accepted lease will expire without further input.
+                    _managedMayBeActive = false;
+                    await MinecraftCompanionClient.ManageJoystickAsync(port, token, "managed-suspend");
+                }
+                if (!_managedBlocked && !_managedExplicitlyStopped)
+                    _managedStatus = candidate == null ? "Managed input suspended." :
+                        "Managed input suspended: analog mode differs; disarm and authorize again.";
+                return;
+            }
+            if (_managedDevice == null)
+            {
+                var snapshot = await MinecraftCompanionClient.ReadActionsAsync(port, token);
+                if (IsDisposed) return;
+                _minecraftSession.Snapshot = snapshot;
+                RenderMinecraftState();
+                if (!snapshot.ManagedActivation || !snapshot.ManagedAllowed)
+                {
+                    _managedBlocked = true;
+                    _managedStatus = snapshot.ManagedActivation ?
+                        "Managed input: allow profile-managed input in Minecraft, then Refresh." :
+                        "Managed input requires companion 0.22.0.";
+                    return;
+                }
+                if (!snapshot.ManagedWorldReady)
+                {
+                    _managedStatus = "Managed input: waiting for a Minecraft world.";
+                    _nextManagedPoll = DateTime.UtcNow.AddSeconds(2);
+                    return;
+                }
+                var device = MinecraftCompanionView.UniqueVJoy(snapshot);
+                if (device?.File?.Assignments.Count is not > 0 ||
+                    (snapshot.JoystickTrialArmed && !snapshot.ManagedArmed))
+                {
+                    _managedBlocked = true;
+                    _managedStatus = "Managed input needs saved vJoy bindings and no manual arm; refresh after correction.";
+                    return;
+                }
+                if (snapshot.ManagedArmed && (device.ActiveRevision != device.Revision ||
+                    snapshot.AnalogMovementEnabled != ManagedMinecraftPolicy.Analog(candidate)))
+                {
+                    _managedBlocked = true;
+                    _managedStatus = "Managed plan differs; disarm and authorize again.";
+                    return;
+                }
+                _managedDevice = device;
+                _managedAnalog = ManagedMinecraftPolicy.Analog(candidate);
+            }
+            // The read may have completed after a foreground or forwarding change.
+            var current = ManagedCandidate();
+            var target = _managedDevice;
+            if (current == null || target == null || _managedBlocked || _managedExplicitlyStopped ||
+                _managedAnalog != ManagedMinecraftPolicy.Analog(current) ||
+                port != _minecraftSession.Port || token != _minecraftSession.Token || IsDisposed) return;
+            _managedMayBeActive = true; // even a lost acknowledgment may have started a lease
+            await MinecraftCompanionClient.ManageJoystickAsync(port, token,
+                MinecraftCompanionClient.ManagedRunCommand(target, _managedAnalog));
+            _managedStatus = ManagedCandidate() == null ? "Managed input: suspending..." :
+                "Managed input active (last acknowledged).";
+        }
+        catch (CompanionEditRejectedException e)
+        {
+            // A window switch between sampling and the server check is
+            // expected, not a revoked grant. Do not retry until eligible.
+            if (e.StatusCode == System.Net.HttpStatusCode.Conflict && ManagedCandidate() == null)
+                _managedStatus = "Managed input: suspending...";
+            else
+            {
+                _managedBlocked = true;
+                _managedStatus = "Managed input rejected; refresh after checking permission, plan and focus.";
+            }
+        }
+        catch (Exception e)
+        {
+            _managedBlocked = true;
+            _managedStatus = "Managed input not verified; lease expires. " + e.Message;
+        }
+        finally
+        {
+            _managedBusy = false;
+            // Next UI tick handles suspension if an in-flight command completed after stop.
+            if (!IsDisposed) UpdateMinecraftControls();
+        }
     }
 
     private void AssignMinecraftAction()
@@ -1054,6 +1249,7 @@ public sealed class MainForm : Form
             replacement.ThumbstickCurveExponent = _thumbstickCurve;
             replacement.ThumbstickMode = _thumbstickMode;
             replacement.MinecraftAnalogMovement = _minecraftAnalog;
+            replacement.ManageMinecraftActivation = _manageMinecraft.Checked;
             replacement.ThumbstickForward = _stickForward; replacement.ThumbstickBackward = _stickBackward;
             replacement.ThumbstickLeft = _stickLeft; replacement.ThumbstickRight = _stickRight;
             replacement.UseProfileRgb = _useRgb.Checked;
@@ -1148,6 +1344,7 @@ public sealed class MainForm : Form
         var clone = Current().Clone(name.Trim());
         // Profiles may not compete for the same foreground executable.
         clone.ExecutableNames.Clear();
+        clone.ManageMinecraftActivation = false; // a new profile requires its own opt-in
         _document.Profiles.Add(clone);
         _document.SelectedProfile = clone.Name;
         try
@@ -1607,6 +1804,7 @@ public sealed class MainForm : Form
                 _cancellation = cancellation;
             }
             _running = true;
+            ResetManagedAttempt();
             _profileReason = "Starting with selected fallback";
             _nextForegroundPoll = DateTime.MinValue;
             _readTask = Task.Run(() => RunReaderAsync(reader, cancellation.Token));
@@ -1863,6 +2061,7 @@ public sealed class MainForm : Form
         if (!_running || _stoppingForwarding) return;
         _stoppingForwarding = true;
         Volatile.Write(ref _running, false);
+        _nextManagedPoll = DateTime.MinValue;
         UpdateControlState();
         try
         {
@@ -1977,6 +2176,11 @@ public sealed class MainForm : Form
             _outputWarning.Visible = warnings.Count > 0;
         }
         else _outputWarning.Visible = false;
+        if (_manageMinecraft.Checked || _activeProfile?.ManageMinecraftActivation == true || _managedDevice != null || _managedExplicitlyStopped)
+        {
+            if (!_minecraftBusy && _managedStatus.Length != 0) _minecraftState.Text = _managedStatus;
+        }
+        _ = RefreshManagedMinecraftAsync();
         if (_trayIcon?.Visible == true) RefreshTrayState();
         int selectedLedLayer = Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
         if (_running && selectedLedLayer != 0)
@@ -2133,6 +2337,7 @@ public sealed class MainForm : Form
         _minecraftAction.Enabled = editable;
         _hardware.Enabled = editable;
         _autoSwitch.Enabled = editable;
+        _manageMinecraft.Enabled = editable;
         _associatedExecutables.Enabled = editable;
         _devices.Enabled = editable;
         _refresh.Enabled = editable;

@@ -51,6 +51,8 @@ public sealed class MappingProfile
     public double ThumbstickCurveExponent { get; set; } = 1;
     /// <summary>Opt-in analog movement requested when explicitly arming Minecraft.</summary>
     public bool MinecraftAnalogMovement { get; set; }
+    /// <summary>Explicit opt-in to profile-managed companion input; false for old profiles.</summary>
+    public bool ManageMinecraftActivation { get; set; }
     /// <summary>Opt-in backlight setting, applied only while forwarding.</summary>
     public bool UseProfileRgb { get; set; }
     /// <summary>24-bit RGB value (0xRRGGBB). The default is the G13Reborn green.</summary>
@@ -92,6 +94,7 @@ public sealed class MappingProfile
             ThumbstickSensitivityPercent = ThumbstickSensitivityPercent,
             ThumbstickCurveExponent = ThumbstickCurveExponent,
             MinecraftAnalogMovement = MinecraftAnalogMovement,
+            ManageMinecraftActivation = ManageMinecraftActivation,
             UseProfileRgb = UseProfileRgb,
             ProfileRgb = ProfileRgb,
             ExecutableNames = new List<string>(ExecutableNames),

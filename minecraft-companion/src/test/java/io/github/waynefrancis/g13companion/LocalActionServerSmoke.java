@@ -219,6 +219,37 @@ public final class LocalActionServerSmoke {
             "Explicit grant permits suspended connected-world edit");
         check(!LiveJoystickEditGate.allows(true, true, false, true, false, true, true),
             "Missing connection denied even with world flag");
+        var ledger = new DropLedger();
+        var pos = new DropLedger.Position("world", "minecraft:overworld", 1, 2, 3, 123);
+        ledger.add(pos, "minecraft:stone", "Stone", 1, "held");
+        check(!ledger.read("", 0).allowed() && ledger.read("", 0).drops().isEmpty(), "Telemetry denied by default");
+        ledger.grant();
+        ledger.position(pos);
+        for (int i=0;i<257;i++) ledger.add(pos, "minecraft:stone", "Stone", 1, "held");
+        var batch = ledger.read("",0);
+        check(batch.gap() && batch.drops().size()==256 && batch.latest()==257 &&
+            batch.drops().getFirst().sequence()==2, "Bounded telemetry and gap detection");
+        check(ledger.read(batch.stream(),257).drops().isEmpty(), "Cursor avoids repeat delivery");
+        check(ledger.read(batch.stream(),256).drops().size()==1, "Retry is non-destructive");
+        ledger.revoke();
+        check(!ledger.read(batch.stream(),257).allowed() && ledger.read(batch.stream(),257).position()==null,
+            "Revocation clears telemetry");
+        ledger.grant();
+        check(!ledger.read("",0).stream().equals(batch.stream()), "New consent rotates stream");
+        var telemetryCalls = new AtomicInteger();
+        try (var telemetry = new LocalActionServer(() -> CompletableFuture.completedFuture(new byte[0]),
+                null, null, null, (stream, after) -> {
+                    telemetryCalls.incrementAndGet();
+                    check(stream.isEmpty() && after==7, "Telemetry route cursor");
+                    return "{}".getBytes(StandardCharsets.UTF_8);
+                })) {
+            check(request(telemetry, "GET /v1/drop-telemetry?stream=&after=7", "bad", "", true).startsWith("HTTP/1.1 401"),
+                "Telemetry authentication required");
+            check(request(telemetry, "GET /v1/drop-telemetry?stream=&after=7", telemetry.token(), "Origin: http://example.invalid\r\n", true).startsWith("HTTP/1.1 403"),
+                "Telemetry browser origin rejected");
+            check(request(telemetry, "GET /v1/drop-telemetry?stream=&after=7", telemetry.token(), "", true).startsWith("HTTP/1.1 200") &&
+                telemetryCalls.get()==1, "Authenticated telemetry reaches handler");
+        }
         var calls = new AtomicInteger();
         String oldToken;
         try (var server = new LocalActionServer(() -> {
@@ -283,9 +314,12 @@ public final class LocalActionServerSmoke {
         }
     }
     private static String request(LocalActionServer server, String method, String token, String extra) throws IOException {
+        return request(server, method + " /v1/actions", token, extra, true);
+    }
+    private static String request(LocalActionServer server, String route, String token, String extra, boolean raw) throws IOException {
         try (var socket = new Socket("127.0.0.1", server.port())) {
             socket.setSoTimeout(6000);
-            socket.getOutputStream().write((method + " /v1/actions HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() +
+            socket.getOutputStream().write((route + " HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() +
                 "\r\nAuthorization: Bearer " + token + "\r\n" + extra + "\r\n").getBytes(StandardCharsets.US_ASCII));
             return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         }

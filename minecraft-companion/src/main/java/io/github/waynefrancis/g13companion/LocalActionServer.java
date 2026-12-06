@@ -16,6 +16,7 @@ final class LocalActionServer implements AutoCloseable {
     private final ServerSocket listener;
     private final String token;
     private final Supplier<CompletableFuture<byte[]>> snapshot;
+    private final BiFunction<String, Long, byte[]> telemetry;
     private final BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind, joystickSave, joystickActivation;
     private final ScheduledExecutorService deadlines;
     private final Thread worker;
@@ -41,7 +42,16 @@ final class LocalActionServer implements AutoCloseable {
                       BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind,
                       BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickSave,
                       BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickActivation) throws IOException {
+        this(snapshot, rebind, joystickSave, joystickActivation, null);
+    }
+
+    LocalActionServer(Supplier<CompletableFuture<byte[]>> snapshot,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> rebind,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickSave,
+                      BiFunction<LocalActionServer, byte[], CompletableFuture<Integer>> joystickActivation,
+                      BiFunction<String, Long, byte[]> telemetry) throws IOException {
         this.snapshot = Objects.requireNonNull(snapshot);
+        this.telemetry = telemetry;
         this.rebind = rebind;
         this.joystickSave = joystickSave;
         this.joystickActivation = joystickActivation;
@@ -106,7 +116,11 @@ final class LocalActionServer implements AutoCloseable {
         boolean joystick = lines.length > 0 && lines[0].equals("POST /v1/joystick-bindings HTTP/1.1") && joystickSave != null;
         boolean activation = lines.length > 0 && lines[0].equals("POST /v1/joystick-activation HTTP/1.1") && joystickActivation != null;
         boolean edit = activation || joystick || (lines.length > 0 && lines[0].equals("POST /v1/rebind HTTP/1.1") && rebind != null);
-        if (lines.length == 0 || (!edit && !lines[0].equals("GET /v1/actions HTTP/1.1"))) {
+        var dropRoute = java.util.regex.Pattern.compile(
+            "GET /v1/drop-telemetry\\?stream=([0-9a-f-]{0,36})&after=([0-9]{1,18}) HTTP/1\\.1")
+            .matcher(lines.length == 0 ? "" : lines[0]);
+        boolean drops = telemetry != null && dropRoute.matches();
+        if (lines.length == 0 || (!edit && !drops && !lines[0].equals("GET /v1/actions HTTP/1.1"))) {
             respond(out, 404, "Not Found", new byte[0]); return;
         }
         Map<String,String> fields = new HashMap<>();
@@ -132,6 +146,15 @@ final class LocalActionServer implements AutoCloseable {
         if (edit) {
             handleEdit(in, out, fields, activation ? joystickActivation : joystick ? joystickSave : rebind,
                 activation ? 160 : joystick ? 65792 : 4096);
+            return;
+        }
+        if (drops) {
+            // No game-thread wait; keep the activation heartbeat listener free.
+            try {
+                byte[] body = telemetry.apply(dropRoute.group(1), Long.parseLong(dropRoute.group(2)));
+                if (body == null || body.length > MAX_BYTES) throw new IllegalStateException("Invalid telemetry");
+                if (!closed) respond(out, 200, "OK", body);
+            } catch (RuntimeException e) { if (!closed) respond(out, 503, "Service Unavailable", new byte[0]); }
             return;
         }
         CompletableFuture<byte[]> future = null;

@@ -53,7 +53,12 @@ public final class CompanionMod {
         if (inventoryTrial.multi().managed().granted() && server() == null) revokeManaged();
         inventoryTrial.preTick(client);
     }
-    private void clientTick(ClientTickEvent.Post event) { inventoryTrial.postTick(Minecraft.getInstance()); }
+    private void clientTick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        inventoryTrial.postTick(mc);
+        if (server() == null && DropTelemetry.allowed()) DropTelemetry.revoke();
+        DropTelemetry.tick(mc);
+    }
 
     private void movementInput(MovementInputUpdateEvent event) {
         Minecraft mc = Minecraft.getInstance();
@@ -72,13 +77,21 @@ public final class CompanionMod {
         Minecraft client = Minecraft.getInstance();
         server = new LocalActionServer(() -> requestSnapshot(client), (session, body) -> requestRebind(client, session, body),
             (session, body) -> requestJoystickSave(client, session, body),
-            (session, body) -> requestJoystickActivation(client, session, body));
+            (session, body) -> requestJoystickActivation(client, session, body), DropTelemetry::read);
     }
 
     void stop() {
         revokeManaged();
+        DropTelemetry.revoke();
         joystickEditSession = null;
         if (server != null) { server.close(); server = null; }
+    }
+
+    boolean telemetryAllowed() { return server() != null && DropTelemetry.allowed(); }
+
+    void toggleTelemetry() {
+        if (DropTelemetry.allowed()) DropTelemetry.revoke();
+        else if (server() != null) DropTelemetry.grant();
     }
 
     boolean managedAllowed() { return server() != null && inventoryTrial.multi().managed().granted(); }

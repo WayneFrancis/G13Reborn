@@ -939,3 +939,7 @@ Replaces the unsuccessful 0.25.1 late world rendering approach. Through-wall mod
 ### 0.25.3 locator compass direction
 
 Nearest-result HUD adds absolute N/NE/E/SE/S/SW/W/NW using Minecraft +X east and +Z south, relative to player position, independent of camera facing. Here means less than one block of horizontal separation; vertical offset and 3D distance still shown. Works for both block and drop search modes, unchanged rendering/settings/keys. Companion rebuild only.
+
+### Drop telemetry foundation (companion 0.26.0)
+
+Explicit per-pairing Allow drop / position telemetry button in companion config; default off, independent of desktop editing, forwarding and managed input. Authenticated local GET `/v1/drop-telemetry?stream=&after=0` returns consent state, stream ID, newest sequence, gap flag, latest player XYZ/world-session/dimension/timestamp (approximately 1 Hz), and only newer drop-intent records. Bounded 256-entry journal; retry-safe, non-destructive reads, new stream on permission change; revocation/stop clears journal. Local held-item drop, inventory THROW, and outside-slot cursor drop attempts captured without altering input; source/count/item name/registry ID, player position and time, not server-confirmed landing or recovery. Creative/mod-specific paths not guaranteed. New connection gets unique session identity; no comparison across connections. Desktop page follows. No external network/requests to Minecraft server, no game-thread wait in telemetry HTTP read. Companion rebuild required.

@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "KeyMappingHeldMixin",
-    "ToggleKeyMappingHeldMixin"
+    "ToggleKeyMappingHeldMixin",
+    "LocalPlayerDropMixin",
+    "InventoryDropMixin"
   ],
   "injectors": {
     "defaultRequire": 1

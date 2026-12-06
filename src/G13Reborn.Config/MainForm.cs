@@ -93,6 +93,10 @@ public sealed class MainForm : Form
     private bool _stoppingForwarding;
     private AssignmentReferenceWindow? _assignmentReference;
     private readonly MinecraftCompanionSession _minecraftSession = new();
+    private readonly MinecraftDropsPage _dropsPage = new() { Visible = false };
+    private readonly Button _dropsNavigation = new() { Text = "Minecraft Drops", Width = 174, Height = 36, FlatStyle = FlatStyle.Flat };
+    private bool _dropsBusy;
+    private DateTime _nextDropsRead = DateTime.MinValue;
     private readonly CheckBox _manageMinecraft = new() { Text = "Manage Minecraft activation", AutoSize = true };
     private readonly Button _minecraftAdvanced = new() { Text = "Minecraft advanced...", AutoSize = true };
     private readonly ContextMenuStrip _minecraftAdvancedMenu = new();
@@ -488,6 +492,11 @@ public sealed class MainForm : Form
             RenderMinecraftState();
         };
         sidebar.Controls.Add(_pairingButton);
+        sidebar.Controls.Add(new Label { Text = "MINECRAFT", AutoSize = true,
+            ForeColor = SystemColors.GrayText, Margin = new Padding(3, 16, 3, 3) });
+        _dropsNavigation.Click += (_,_) => SelectDropsWorkspace();
+        sidebar.Controls.Add(_dropsNavigation);
+        _workspace.Controls.Add(_dropsPage);
         shell.Controls.Add(sidebar, 0, 0);
         shell.Controls.Add(_workspace, 1, 0);
         // Shared status panel stays visible even when editing the K8850.
@@ -533,6 +542,23 @@ public sealed class MainForm : Form
         _scanStatus.Text = $"Last scanned: {DateTime.Now:HH:mm:ss}";
     }
 
+    private void SelectDropsWorkspace()
+    {
+        if (_k8850Workspace?.IsBusy == true) return;
+        _g13Workspace!.Visible = false;
+        if (_k8850Workspace != null) _k8850Workspace.Visible = false;
+        _dropsPage.Visible = true; _dropsPage.BringToFront(); _dropsPage.RefreshView();
+        foreach (var button in _deviceNavigation.Values)
+        {
+            button.BackColor = SystemColors.Control;
+            button.ForeColor = SystemColors.ControlText;
+            button.FlatAppearance.BorderColor = SystemColors.ControlDark;
+        }
+        _dropsNavigation.BackColor = SystemColors.Highlight;
+        _dropsNavigation.ForeColor = SystemColors.HighlightText;
+        Text = "G13Reborn — Minecraft Drops";
+    }
+
     private void SelectWorkspace(DeviceFamily family)
     {
         if (_k8850Workspace?.IsBusy == true && family != _selectedFamily)
@@ -557,6 +583,9 @@ public sealed class MainForm : Form
             }
         }
         _selectedFamily = family;
+        _dropsPage.Visible = false;
+        _dropsNavigation.BackColor = SystemColors.Control;
+        _dropsNavigation.ForeColor = SystemColors.ControlText;
         _g13Workspace!.Visible = family == DeviceFamily.LogitechG13;
         if (_k8850Workspace != null) _k8850Workspace.Visible = family == DeviceFamily.K8850;
         if (family == DeviceFamily.K8850) _k8850Workspace!.BringToFront();
@@ -876,9 +905,36 @@ public sealed class MainForm : Form
     // Read only while the main application is foregrounded and no other
     // companion operation is running. Avoid competing with managed heartbeat
     // or repeatedly fetching ATM10's full action list during gameplay.
+    private async Task ReadDropTelemetryAsync()
+    {
+        if (IsDisposed || _dropsBusy || DateTime.UtcNow < _nextDropsRead) return;
+        _nextDropsRead = DateTime.UtcNow.AddSeconds(1);
+        if (!_dropsPage.Receive) return;
+        if (!MinecraftPaired) { _dropsPage.Unavailable("Pair with Minecraft first."); return; }
+        if (_minecraftBusy || _managedBusy || _statusReadBusy || _companionDialogOpen)
+        {
+            _dropsPage.RefreshView(); return;
+        }
+        int port = _minecraftSession.Port;
+        string token = _minecraftSession.Token;
+        _dropsBusy = true;
+        try
+        {
+            var batch = await MinecraftCompanionClient.ReadDropsAsync(port, token, _dropsPage.Stream, _dropsPage.Cursor);
+            if (!IsDisposed && _dropsPage.Receive && port == _minecraftSession.Port && token == _minecraftSession.Token)
+                _dropsPage.Accept(batch);
+        }
+        catch (Exception e)
+        {
+            if (!IsDisposed && _dropsPage.Receive && port == _minecraftSession.Port && token == _minecraftSession.Token)
+                _dropsPage.Unavailable("Drop telemetry unavailable: " + MinecraftCompanionClient.SafeDiagnostic(e.Message));
+        }
+        finally { _dropsBusy = false; }
+    }
+
     private async Task ReadIdleMinecraftStatusAsync()
     {
-        if (!MinecraftPaired || _statusReadBusy || _minecraftBusy || _managedBusy || _companionDialogOpen ||
+        if (!MinecraftPaired || _statusReadBusy || _minecraftBusy || _managedBusy || _dropsBusy || _companionDialogOpen ||
             _minecraftAdvancedMenu.Visible || IsDisposed || DateTime.UtcNow < _nextStatusRead || Form.ActiveForm != this ||
             !ForegroundExecutable.Capture().IsOwnProcess)
             return;
@@ -2315,6 +2371,7 @@ public sealed class MainForm : Form
         RenderActivationStatus();
         _ = RefreshManagedMinecraftAsync();
         _ = ReadIdleMinecraftStatusAsync();
+        _ = ReadDropTelemetryAsync();
         if (_trayIcon?.Visible == true) RefreshTrayState();
         int selectedLedLayer = Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
         if (_running && selectedLedLayer != 0)

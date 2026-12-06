@@ -2699,3 +2699,35 @@ Check(customEngine.DigitalKeys.Count == 0 && customEngine.Apply(DigitalReport(12
     "Unassigned direction stays inactive");
 Check(customDirection.Clone("Copy custom").ThumbstickRight == "Ctrl+Right",
     "Custom directions cloned");
+
+// Drop telemetry cursor, local deletion and direction/dimension isolation.
+var dropStream = Guid.NewGuid().ToString();
+var dropWorld = Guid.NewGuid().ToString();
+var dropAt = new DropPosition(dropWorld,"minecraft:overworld",10,72,-10,10000);
+var dropEvent = new DropEvent(1,10000,dropAt,"minecraft:stone","Stone",1,"held");
+var dropBatch = new DropBatch(true,dropStream,1,false,new DropPosition(dropWorld,"minecraft:overworld",0,64,0,10000),[dropEvent]);
+var dropHistory = new MinecraftDropHistory();
+Check(dropHistory.Accept(MinecraftDropHistory.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dropBatch))) &&
+    dropHistory.Rows.Count==1 && dropHistory.Cursor==1,"Drop feed accepted");
+var dropRelative = MinecraftDropHistory.Relative(dropHistory.Position,dropAt);
+Check(dropRelative.HasValue && dropRelative.Value.Direction=="NE" && dropRelative.Value.Vertical==8 &&
+    Math.Abs(dropRelative.Value.Distance-Math.Sqrt(264))<0.001,"Drop relative compass and distance");
+Check(MinecraftDropHistory.Relative(dropHistory.Position,dropAt with { Dimension="minecraft:the_nether" })==null &&
+    MinecraftDropHistory.Relative(dropHistory.Position,dropAt with { World=Guid.NewGuid().ToString() })==null,
+    "No cross-session or dimension distance");
+var dropIds = dropHistory.Rows.Select(r=>r.Id).ToHashSet();
+dropHistory.Pin(dropIds); dropHistory.ClearUnpinned();
+Check(dropHistory.Rows.Count==1 && dropHistory.Rows[0].Pinned,"Pin protects record from bulk clearing");
+dropHistory.Recover(dropIds); dropHistory.ClearRecovered();
+Check(dropHistory.Rows[0].Recovered,"Pinned recovered record retained");
+dropHistory.Remove(dropIds);
+Check(!dropHistory.Accept(dropBatch) && dropHistory.Rows.Count==0,"Deleted records never replay");
+var dropFile = Path.Combine(Path.GetTempPath(), "g13-drops-"+Guid.NewGuid().ToString("N")+".json");
+try {
+    dropHistory.Save(dropFile);
+    var restoredDrops = new MinecraftDropHistory(); restoredDrops.Load(dropFile);
+    Check(restoredDrops.Cursor==1 && !restoredDrops.Accept(dropBatch) && restoredDrops.Rows.Count==0,"Persisted cursor prevents replay after restart");
+    var newStream = dropBatch with { Stream=Guid.NewGuid().ToString() };
+    Check(restoredDrops.Accept(newStream) && restoredDrops.Rows.Count==1,"New consent stream starts new cursor");
+    Check(restoredDrops.Fresh(11000) && !restoredDrops.Fresh(14000),"Stale position suppressed");
+} finally { File.Delete(dropFile); }

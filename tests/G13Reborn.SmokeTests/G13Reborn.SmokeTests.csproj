@@ -20,6 +20,7 @@
     <Compile Include="../../src/G13Reborn.Config/MinecraftBindings.cs" Link="MinecraftBindings.cs" />
     <Compile Include="../../src/G13Reborn.Config/MinecraftInstanceVersions.cs" Link="MinecraftInstanceVersions.cs" />
     <Compile Include="../../src/G13Reborn.Config/MinecraftCompanionClient.cs" Link="MinecraftCompanionClient.cs" />
+    <Compile Include="../../src/G13Reborn.Config/MinecraftDropHistory.cs" Link="MinecraftDropHistory.cs" />
     <Compile Include="../../src/G13Reborn.Config/MinecraftCompanionView.cs" Link="MinecraftCompanionView.cs" />
     <Compile Include="../../src/G13Reborn.Config/MinecraftJoystickBindings.cs" Link="MinecraftJoystickBindings.cs" />
     <Compile Include="../../src/G13Reborn.Config/MinecraftPhysicalAssignment.cs" Link="MinecraftPhysicalAssignment.cs" />

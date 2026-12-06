@@ -164,24 +164,37 @@ internal static class MinecraftCompanionClient
             throw new InvalidDataException("Managed activation acknowledgment invalid.");
     }
 
-    private static async Task<byte[]> RequestAsync(int port, string token, byte[]? edit,
-        CancellationToken cancellationToken, string editRoute = "rebind")
+    internal static async Task<DropBatch> ReadDropsAsync(int port, string token, string stream, long after,
+        CancellationToken cancellationToken = default)
     {
-        string operation = edit == null ? "read" : editRoute == "joystick-activation" ?
+        if ((stream != "" && !Guid.TryParseExact(stream,"D",out _)) || after < 0)
+            throw new ArgumentException("Invalid drop telemetry cursor.");
+        string route = "drop-telemetry?stream=" + stream + "&after=" +
+            after.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return MinecraftDropHistory.Parse(await RequestAsync(port, token, null, cancellationToken,
+            getRoute: route, timeoutMilliseconds: 1000).ConfigureAwait(false));
+    }
+
+    private static async Task<byte[]> RequestAsync(int port, string token, byte[]? edit,
+        CancellationToken cancellationToken, string editRoute = "rebind", string getRoute = "actions",
+        int timeoutMilliseconds = 5000)
+    {
+        bool telemetry = edit == null && getRoute != "actions";
+        string operation = edit == null ? telemetry ? "drops" : "read" : editRoute == "joystick-activation" ?
             (Encoding.ASCII.GetString(edit).Split('\n', 2)[0] switch
             {
                 "arm" => "manual-arm", "disarm" => "manual-disarm",
                 "managed-run" => "managed-run", "managed-suspend" => "managed-suspend",
                 "managed-disarm" => "managed-disarm", _ => "unknown-activation"
             }) : editRoute == "joystick-bindings" ? "save-bindings" : "rebind";
-        RecordDiagnostic(operation, "attempt", count: true);
+        if (!telemetry) RecordDiagnostic(operation, "attempt", count: true);
         if (port is < 1024 or > 65535)
             throw new ArgumentException("Enter the companion's port (1024–65535).");
         if (token.Length != 64 || token.Any(c => !Uri.IsHexDigit(c)))
             throw new ArgumentException("Enter the companion's 64-character hexadecimal pairing token.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(timeoutMilliseconds));
         var ct = timeout.Token;
         using var handler = new SocketsHttpHandler
         {
@@ -191,7 +204,7 @@ internal static class MinecraftCompanionClient
         };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         using var request = new HttpRequestMessage(edit == null ? HttpMethod.Get : HttpMethod.Post,
-            new Uri($"http://127.0.0.1:{port}/v1/" + (edit == null ? "actions" : editRoute)));
+            new Uri($"http://127.0.0.1:{port}/v1/" + (edit == null ? getRoute : editRoute)));
         if (edit != null)
         {
             request.Content = new ByteArrayContent(edit);
@@ -204,7 +217,7 @@ internal static class MinecraftCompanionClient
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
-            RecordDiagnostic(operation, $"HTTP {(int)response.StatusCode}");
+            if (!telemetry) RecordDiagnostic(operation, $"HTTP {(int)response.StatusCode}");
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 var code = response.StatusCode;
@@ -248,7 +261,7 @@ internal static class MinecraftCompanionClient
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException("Companion did not complete within five seconds.");
+            throw new TimeoutException(telemetry ? "Drop telemetry timed out." : "Companion did not complete within five seconds.");
         }
     }
 

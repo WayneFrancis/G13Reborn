@@ -931,3 +931,7 @@ Open locator settings via Mods > G13Reborn Minecraft Companion > Config > Locato
 ### 0.25.1 through-wall rendering correction
 
 Optional through-wall mode draws at NeoForge AFTER_LEVEL (after transparency composition, before first-person hand) rather than AFTER_PARTICLES, explicitly binds main framebuffer and scopes the supplied world model-view matrix. Normal outlines remain at their previous stage; settings and keybindings unchanged. HUD identifies `through-wall (late)` or `normal fallback`. This is a targeted render-stage correction for inconsistent occlusion seen especially in the End, not a confirmed root cause; in-game validation needed. No new search data access, companion rebuild only.
+
+### 0.25.2 screen-space through-wall wireframes
+
+Replaces the unsuccessful 0.25.1 late world rendering approach. Through-wall mode samples the world camera matrices at AFTER_LEVEL, projects block/item box corners into HUD coordinates, clips segments against the homogeneous view volume, and draws the wireframe at RenderGuiEvent.Post. No world framebuffer binding or depth-state changes. Normal outlines use the original AFTER_PARTICLES RenderType.lines path. Settings save clears the search; actionbar reminds player to start a new search. HUD identifies `through-wall (HUD)` or `HUD camera unavailable`. Runtime perspective alignment, shader compatibility, and normal-mode regression require physical tests. No new data access. Companion rebuild only.

@@ -2,7 +2,6 @@ package io.github.waynefrancis.g13companion.locator;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.gui.screens.Screen;
 import net.neoforged.fml.loading.FMLPaths;
@@ -64,7 +63,7 @@ public final class ClientLocator {
     private boolean incomplete;
     private final Path settingsPath = FMLPaths.CONFIGDIR.get().resolve("g13companion-locator.properties");
     private LocatorSettings settings = LocatorSettings.DEFAULT;
-    private boolean throughWallFailed;
+    private LocatorHudWireframe wireframe;
     private int radius;
     private long lifetimeNanos;
 
@@ -89,7 +88,6 @@ public final class ClientLocator {
     void applySettings(LocatorSettings pending) throws IOException {
         pending.save(settingsPath);
         settings = pending;
-        throughWallFailed = false;
         clear(); // range/duration changes apply to the next search
     }
 
@@ -164,6 +162,7 @@ public final class ClientLocator {
         world = null; mode = null; targetBlock = null; targetItem = null; name = "";
         cursor = null; blockMatches = null; marks = List.of(); found = 0;
         dropRefresh = 0; incomplete = false;
+        wireframe = null;
     }
 
     private static void message(Minecraft mc, String text) {
@@ -238,42 +237,19 @@ public final class ClientLocator {
     }
 
     private void renderWorld(RenderLevelStageEvent event) {
-        boolean late = settings.throughWalls() && !throughWallFailed;
-        // The particle event can occur on a separate framebuffer before
-        // transparency compositing. Draw the optional overlay after that
-        // composition, with the world camera matrix and main framebuffer.
-        var requiredStage = late ? RenderLevelStageEvent.Stage.AFTER_LEVEL :
-            RenderLevelStageEvent.Stage.AFTER_PARTICLES;
-        if (event.getStage() != requiredStage) return;
         Minecraft mc = Minecraft.getInstance();
-        if (!visibleSession(mc) || marks.isEmpty()) return;
-        if (!late) {
-            drawMarks(mc, event.getPoseStack(), event.getCamera().getPosition(), RenderType.lines());
+        if (settings.throughWalls()) {
+            // Only sample the camera transform. The actual wireframe is
+            // drawn in RenderGuiEvent.Post after world compositing.
+            if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+            wireframe = visibleSession(mc) && !marks.isEmpty()
+                ? new LocatorHudWireframe(event.getModelViewMatrix(), event.getProjectionMatrix(),
+                    event.getCamera().getPosition()) : null;
             return;
         }
-        RenderType type;
-        try { type = LocatorRenderTypes.THROUGH_WALLS; }
-        catch (LinkageError | RuntimeException e) {
-            throughWallFailed = true;
-            LogUtils.getLogger().warn("G13Reborn locator: through-wall render type unavailable; using normal lines next frame", e);
-            return;
-        }
-
-        // AFTER_LEVEL has a fresh pose stack and the level renderer has
-        // finished its own model-view scope. Explicitly install the event
-        // camera transform, then restore the caller's matrix even on error.
-        // MAIN_TARGET's render-state shard does not itself bind a framebuffer.
-        var modelView = RenderSystem.getModelViewStack();
-        modelView.pushMatrix();
-        try {
-            modelView.set(event.getModelViewMatrix());
-            RenderSystem.applyModelViewMatrix();
-            mc.getMainRenderTarget().bindWrite(false);
-            drawMarks(mc, new PoseStack(), event.getCamera().getPosition(), type);
-        } finally {
-            modelView.popMatrix();
-            RenderSystem.applyModelViewMatrix();
-        }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES ||
+            !visibleSession(mc) || marks.isEmpty()) return;
+        drawMarks(mc, event.getPoseStack(), event.getCamera().getPosition(), RenderType.lines());
     }
 
     private void drawMarks(Minecraft mc, PoseStack pose, Vec3 camera, RenderType type) {
@@ -310,11 +286,21 @@ public final class ClientLocator {
         Vec3 player = mc.player.position();
         Mark nearest = valid.stream().min(Comparator.comparingDouble(m -> m.position().distanceToSqr(player))).orElse(null);
         int color = mode == Mode.BLOCK ? 0xFF55FFFF : 0xFFFFC455;
+        if (settings.throughWalls() && wireframe != null) {
+            for (Mark mark : valid) {
+                wireframe.box(graphics, mark.box(), color);
+                if (mark.entity() != null) {
+                    Vec3 p = mark.position();
+                    wireframe.box(graphics, new AABB(p.x-.06,p.y,p.z-.06,p.x+.06,p.y+2,p.z+.06), color);
+                }
+            }
+        }
         String status = "Locator: " + name + " | " + valid.size() + " markers";
         if (cursor != null) status += " | scanning " + cursor.percent() + "%";
         if (found > LocatorSearch.MAX_MARKERS) status += " (nearest " + LocatorSearch.MAX_MARKERS + ")";
         if (incomplete) status += " | loaded chunks only";
-        if (settings.throughWalls()) status += throughWallFailed ? " | normal fallback" : " | through-wall (late)";
+        if (settings.throughWalls()) status += wireframe == null && !valid.isEmpty()
+            ? " | HUD camera unavailable" : " | through-wall (HUD)";
         graphics.drawString(mc.font, status, 6, 32, color, true);
         if (nearest != null) {
             Vec3 p = nearest.position();

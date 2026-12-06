@@ -36,7 +36,10 @@ final class LocatorSettingsScreen extends Screen {
             pending = LocatorSettings.DEFAULT; refresh();
         }).bounds(x, y + 80, 72, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Save"), b -> {
-            try { locator.applySettings(pending); onClose(); }
+            try { locator.applySettings(pending); onClose();
+                if (minecraft.player != null)
+                    minecraft.player.displayClientMessage(Component.literal("Locator settings saved. Start a new search."), true);
+            }
             catch (IOException e) { status = "Unable to save settings. Changes not applied."; }
         }).bounds(x + 74, y + 80, 72, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())

@@ -61,6 +61,20 @@ public final class LocatorSearchSmoke {
                 check(LocatorSettings.load(file).equals(LocatorSettings.DEFAULT), "invalid settings bounded");
             } finally { java.nio.file.Files.deleteIfExists(file); java.nio.file.Files.deleteIfExists(folder); }
         } catch (java.io.IOException e) { throw new AssertionError(e); }
+        var a = new LocatorProjection.Point(-.5, .5, 0, 1);
+        var b = new LocatorProjection.Point(.5, -.5, 0, 1);
+        check(LocatorProjection.clip(a,b,200,100).equals(new LocatorProjection.Segment(50,25,150,75)),
+            "screen mapping and inverted Y");
+        var clipped = LocatorProjection.clip(new LocatorProjection.Point(-2,0,0,1),
+            new LocatorProjection.Point(2,0,0,1),200,100);
+        check(clipped.equals(new LocatorProjection.Segment(0,50,200,50)), "viewport clipping");
+        check(LocatorProjection.clip(new LocatorProjection.Point(0,0,0,-1),
+            new LocatorProjection.Point(0,0,0,-2),200,100)==null, "behind camera");
+        var crossing = LocatorProjection.clip(new LocatorProjection.Point(0,0,-2,1),b,200,100);
+        check(crossing!=null && crossing.x1()>=0 && crossing.x1()<=200 && crossing.y1()>=0 &&
+            crossing.y1()<=100, "near-plane clipping");
+        check(LocatorProjection.clip(new LocatorProjection.Point(Double.NaN,0,0,1),b,200,100)==null,
+            "reject invalid coordinate");
         System.out.println("Locator search smoke tests passed.");
     }
 }

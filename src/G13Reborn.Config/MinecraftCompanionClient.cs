@@ -42,9 +42,46 @@ internal static class MinecraftCompanionClient
     internal const int MaxResponseBytes = 2 * 1024 * 1024;
     internal const int MaxActions = 10000;
 
+    // Bounded, process-local diagnostic trace. Only fixed operation names,
+    // response codes and sanitized failure descriptions; never headers/bodies.
+    private static readonly object DiagnosticLock = new();
+    private static readonly Queue<string> DiagnosticEvents = new();
+    private static readonly Dictionary<string, int> DiagnosticCounts = new();
+    internal static string SafeDiagnostic(string value) =>
+        Regex.Replace(value, "[0-9a-fA-F]{64}", "[redacted]");
+    private static void RecordDiagnostic(string operation, string outcome, bool count = false)
+    {
+        lock (DiagnosticLock)
+        {
+            if (count) DiagnosticCounts[operation] = DiagnosticCounts.GetValueOrDefault(operation) + 1;
+            DiagnosticEvents.Enqueue($"{DateTime.UtcNow:HH:mm:ss.fff}Z {operation}: {SafeDiagnostic(outcome)}");
+            while (DiagnosticEvents.Count > 24) DiagnosticEvents.Dequeue();
+        }
+    }
+
+    internal static string DiagnosticReport()
+    {
+        lock (DiagnosticLock)
+            return "Requests attempted: " + (DiagnosticCounts.Count == 0 ? "none" :
+                string.Join(", ", DiagnosticCounts.Select(x => $"{x.Key}={x.Value}"))) +
+                Environment.NewLine + string.Join(Environment.NewLine, DiagnosticEvents);
+    }
+
     internal static async Task<CompanionSnapshot> ReadActionsAsync(int port, string token,
-        CancellationToken cancellationToken = default) =>
-        ParseSnapshot(await RequestAsync(port, token, null, cancellationToken).ConfigureAwait(false));
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var snapshot = ParseSnapshot(await RequestAsync(port, token, null, cancellationToken).ConfigureAwait(false));
+            RecordDiagnostic("read", $"parsed; armed={snapshot.JoystickTrialArmed}, managed permission={snapshot.ManagedAllowed}, managed armed={snapshot.ManagedArmed}, lease={snapshot.ManagedActive}");
+            return snapshot;
+        }
+        catch (Exception e)
+        {
+            RecordDiagnostic("read", "failed: " + e.GetType().Name + ": " + e.Message);
+            throw;
+        }
+    }
 
     internal static string PermissionMessage(CompanionEditPermission permission) => permission switch
     {
@@ -130,6 +167,14 @@ internal static class MinecraftCompanionClient
     private static async Task<byte[]> RequestAsync(int port, string token, byte[]? edit,
         CancellationToken cancellationToken, string editRoute = "rebind")
     {
+        string operation = edit == null ? "read" : editRoute == "joystick-activation" ?
+            (Encoding.ASCII.GetString(edit).Split('\n', 2)[0] switch
+            {
+                "arm" => "manual-arm", "disarm" => "manual-disarm",
+                "managed-run" => "managed-run", "managed-suspend" => "managed-suspend",
+                "managed-disarm" => "managed-disarm", _ => "unknown-activation"
+            }) : editRoute == "joystick-bindings" ? "save-bindings" : "rebind";
+        RecordDiagnostic(operation, "attempt", count: true);
         if (port is < 1024 or > 65535)
             throw new ArgumentException("Enter the companion's port (1024–65535).");
         if (token.Length != 64 || token.Any(c => !Uri.IsHexDigit(c)))
@@ -159,6 +204,7 @@ internal static class MinecraftCompanionClient
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
+            RecordDiagnostic(operation, $"HTTP {(int)response.StatusCode}");
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 var code = response.StatusCode;

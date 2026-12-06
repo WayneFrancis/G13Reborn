@@ -102,6 +102,8 @@ public sealed class MainForm : Form
     private readonly Label _minecraftState = new() { AutoSize = false, AutoEllipsis = true, Text = "Minecraft: not read" };
     private readonly Label _minecraftLed = new() { Text = "●", AutoSize = true, ForeColor = Color.Firebrick };
     private readonly Button _pairingButton = new() { Text = "Minecraft pairing...", Width = 174, Height = 30 };
+    private readonly Button _copyStatus = new() { Text = "Copy status", AutoSize = true };
+    private string _lastReadFailure = "";
     private bool _statusReadBusy;
     private DateTime _nextStatusRead = DateTime.MinValue;
     private bool _minecraftBusy;
@@ -471,6 +473,7 @@ public sealed class MainForm : Form
             finally { _companionDialogOpen = false; }
             ResetManagedAttempt();
             _managedStatus = "";
+            _lastReadFailure = "";
             _nextStatusRead = DateTime.MinValue;
             RenderMinecraftState();
         };
@@ -491,12 +494,17 @@ public sealed class MainForm : Form
         statusPanel.Controls.Add(_activeProfileInfo, 1, 0);
         statusPanel.Controls.Add(_minecraftLed, 0, 1);
         statusPanel.Controls.Add(_minecraftState, 1, 1);
+        statusPanel.ColumnCount = 3;
+        statusPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        statusPanel.Controls.Add(_copyStatus, 2, 0);
+        statusPanel.SetRowSpan(_copyStatus, 2);
+        _copyStatus.Click += (_, _) => CopyWorkspaceStatus();
         foreach (var label in new[] { _lgsWarning, _outputWarning, _status, _activity })
         {
             label.Dock = DockStyle.Fill;
             label.AutoSize = true;
             statusPanel.Controls.Add(label);
-            statusPanel.SetColumnSpan(label, 2);
+            statusPanel.SetColumnSpan(label, 3);
         }
         shell.Controls.Add(statusPanel, 0, 1);
         shell.SetColumnSpan(statusPanel, 2);
@@ -797,6 +805,47 @@ public sealed class MainForm : Form
         UpdateMinecraftControls();
     }
 
+    private void CopyWorkspaceStatus()
+    {
+        string report;
+        lock (_gate)
+        {
+            var snapshot = _minecraftSession.Snapshot;
+            var device = MinecraftCompanionView.UniqueVJoy(snapshot);
+            var axes = _vJoy?.LastCommandedAxes ?? (0.0, 0.0);
+            report = string.Join(Environment.NewLine, new[]
+            {
+                "G13Reborn status — " + DateTime.UtcNow.ToString("u"),
+                _activeProfileInfo.Text, _minecraftState.Text, _status.Text, _activity.Text,
+                _lgsWarning.Visible ? _lgsWarning.Text : "", _outputWarning.Visible ? _outputWarning.Text : "",
+                "",
+                $"Forwarding={_running}; Starting={_startingForwarding}; Stopping={_stoppingForwarding}; vJoy acquired={_vJoy != null}",
+                $"Editing profile={_currentName}; Active profile={_activeProfile?.Name ?? "(none)"}; Auto-switch={_autoSwitch.Checked}",
+                $"Managed preference (editor)={_manageMinecraft.Checked}; Active managed preference={_activeProfile?.ManageMinecraftActivation}",
+                $"Deadzone={_activeProfile?.DeadzonePercent ?? (int)_deadzone.Value}%; Desktop waiting for centre={_analogSwitchGate.WaitingForNeutral}; Raw X/Y={_lastReport?.X}/{_lastReport?.Y}; Commanded vJoy X/Y={axes.Item1:F3}/{axes.Item2:F3}",
+                $"Pairing credentials present={MinecraftPaired}; port={_minecraftSession.Port}; Snapshot UTC={(_minecraftSession.SnapshotReadUtc == DateTime.MinValue ? "none" : _minecraftSession.SnapshotReadUtc.ToString("u"))}",
+                snapshot == null ? "Companion snapshot: unavailable" :
+                    $"Companion={snapshot.CompanionVersion}; World ready={snapshot.ManagedWorldReady}; Joystick edit allowed={snapshot.JoystickEditAllowed}; Live editing enabled={snapshot.LiveJoystickEditsEnabled}",
+                snapshot == null ? "" :
+                    $"Bindings armed={snapshot.JoystickTrialArmed}; Managed supported={snapshot.ManagedActivation}; Managed permission granted={snapshot.ManagedAllowed}; Managed armed={snapshot.ManagedArmed}; Managed lease active={snapshot.ManagedActive}; Analog enabled={snapshot.AnalogMovementEnabled}",
+                device == null ? "Unique vJoy snapshot: unavailable" :
+                    $"vJoy saved assignments={device.File?.Assignments.Count}; Active revision present={device.ActiveRevision.Length != 0}; Active matches saved={device.ActiveRevision.Length != 0 && device.ActiveRevision == device.Revision}",
+                $"Managed worker: busy={_managedBusy}; blocked={_managedBlocked}; may be active={_managedMayBeActive}; explicit stop={_managedExplicitlyStopped}; target cached={_managedDevice != null}",
+                $"Arm button enabled={_minecraftArm.Enabled}; {_minecraftDisarm.Text} enabled={_minecraftDisarm.Enabled}",
+                "Last read failure: " + (_lastReadFailure.Length == 0 ? "(none recorded)" : _lastReadFailure),
+                "Managed detail: " + _managedStatus,
+                "Companion trial status: " + (snapshot?.JoystickTrialStatus ?? "(unknown)"),
+                "", "Local companion request history:", MinecraftCompanionClient.DiagnosticReport()
+            });
+        }
+        try
+        {
+            Clipboard.SetText(MinecraftCompanionClient.SafeDiagnostic(report));
+            _status.Text = "Status copied to clipboard.";
+        }
+        catch (Exception e) { _status.Text = "Could not copy status: " + e.Message; }
+    }
+
     private void RenderActivationStatus()
     {
         var snapshot = _minecraftSession.Snapshot;
@@ -804,7 +853,8 @@ public sealed class MainForm : Form
         var status = MinecraftCompanionView.DescribeActivation(snapshot, MinecraftPaired, stale, _running,
             _activeProfile?.ManageMinecraftActivation == true || (!_running && _manageMinecraft.Checked),
             _minecraftBusy, _managedStatus);
-        _minecraftState.Text = status.Text;
+        _minecraftState.Text = status.Text + (snapshot == null && _lastReadFailure.Length != 0
+            ? " | " + _lastReadFailure : "");
         _minecraftLed.ForeColor = status.Tone switch
         {
             MinecraftCompanionView.StatusTone.Active => Color.ForestGreen,
@@ -832,6 +882,7 @@ public sealed class MainForm : Form
             var fresh = await MinecraftCompanionClient.ReadActionsAsync(port, token);
             if (IsDisposed || port != _minecraftSession.Port || token != _minecraftSession.Token) return;
             bool previouslyAllowed = _minecraftSession.Snapshot?.ManagedAllowed == true;
+            _lastReadFailure = "";
             _minecraftSession.Snapshot = fresh;
             if (!fresh.ManagedArmed) { _managedDevice = null; _managedMayBeActive = false; }
             if (!fresh.ManagedAllowed) _managedExplicitlyStopped = false;
@@ -839,10 +890,13 @@ public sealed class MainForm : Form
             if (fresh.JoystickTrialArmed && !fresh.ManagedArmed) _managedStatus = "";
             RenderMinecraftState();
         }
-        catch (Exception)
+        catch (Exception e)
         {
             if (!IsDisposed && port == _minecraftSession.Port && token == _minecraftSession.Token)
+            {
+                _lastReadFailure = MinecraftCompanionClient.SafeDiagnostic(e.GetType().Name + ": " + e.Message);
                 _minecraftSession.Snapshot = null;
+            }
         }
         finally
         {
@@ -862,6 +916,8 @@ public sealed class MainForm : Form
         bool managed = _managedDevice != null || snapshot?.ManagedAllowed == true || snapshot?.ManagedArmed == true;
         _minecraftArm.Enabled = ready && !_managedBusy && !managed && snapshot?.JoystickActivation == true &&
             !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
+        _minecraftDisarm.Text = snapshot is { ManagedAllowed: true, JoystickTrialArmed: false, ManagedArmed: false }
+            ? "Revoke managed permission" : "Disarm";
         _minecraftDisarm.Enabled = ready && !_managedBusy && (managed ||
             (snapshot?.JoystickActivation == true && snapshot.JoystickTrialArmed));
     }
@@ -873,15 +929,18 @@ public sealed class MainForm : Form
         try
         {
             var fresh = await MinecraftCompanionClient.ReadActionsAsync(_minecraftSession.Port, _minecraftSession.Token);
+            _lastReadFailure = "";
             _minecraftSession.Snapshot = fresh;
             if (!fresh.ManagedArmed) { _managedDevice = null; _managedMayBeActive = false; }
             if (!fresh.ManagedAllowed) _managedExplicitlyStopped = false;
             ResetManagedAttempt();
+            _status.Text = "Minecraft refreshed (read-only).";
         }
         catch (Exception e)
         {
             _minecraftSession.Snapshot = null;
-            _status.Text = "Minecraft refresh failed: " + e.Message;
+            _lastReadFailure = MinecraftCompanionClient.SafeDiagnostic(e.GetType().Name + ": " + e.Message);
+            _status.Text = "Minecraft refresh failed: " + _lastReadFailure;
         }
         finally { _minecraftBusy = false; RenderMinecraftState(); }
     }

@@ -230,6 +230,13 @@ Check(MinecraftCompanionView.DescribeActivation(statusFixture, true, true, true,
     == MinecraftCompanionView.StatusTone.Warning, "Stale snapshot never shows active green");
 Check(MinecraftCompanionView.DescribeActivation(statusFixture, false, false, true, true, false, "").Tone
     == MinecraftCompanionView.StatusTone.Inactive, "No pairing never shows armed");
+var permissionOnly = statusFixture with { JoystickTrialArmed = false, ManagedAllowed = true, AnalogMovementEnabled = false };
+Check(MinecraftCompanionView.DescribeActivation(permissionOnly, true, false, false, true, false, "").Text.Contains("disarmed"),
+    "Permission-only state explicitly disarmed while forwarding stopped");
+Check(MinecraftCompanionView.DescribeActivation(statusFixture with { ManagedArmed = true, ManagedActive = true },
+    true, false, false, true, false, "").Text.Contains("verify suspension"), "Unexpected active lease while stopped is visible");
+Check(MinecraftCompanionClient.SafeDiagnostic("token " + new string('a', 64)) == "token [redacted]",
+    "Status diagnostics redact hexadecimal pairing tokens");
 Console.WriteLine("Automatic profile switching tests passed.");
 
 

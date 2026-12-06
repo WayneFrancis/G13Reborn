@@ -22,13 +22,15 @@ internal static class MinecraftCompanionView
                 (forwarding ? "" : " | forwarding stopped"), forwarding ? StatusTone.Active : StatusTone.Warning);
         if (snapshot.ManagedArmed)
         {
+            if (snapshot.ManagedActive && !forwarding)
+                return new("Minecraft: lease reported active while forwarding stopped — verify suspension", StatusTone.Warning);
             if (snapshot.ManagedActive && forwarding)
                 return new("Minecraft: managed lease active | " + analog, StatusTone.Active);
             return new("Minecraft: managed bindings suspended | authorization retained", StatusTone.Warning);
         }
         if (snapshot.ManagedAllowed)
-            return new("Minecraft: managed input authorized; waiting for activation" +
-                (managedConfigured ? "" : " (enable on profile)"), StatusTone.Warning);
+            return new("Minecraft: disarmed | managed permission granted; " +
+                (!forwarding ? "start forwarding" : managedConfigured ? "waiting for Minecraft" : "enable on profile"), StatusTone.Warning);
         if (managedConfigured && managedDetail.Length > 0)
             return new("Minecraft: disarmed | " + managedDetail, StatusTone.Warning);
         return new("Minecraft: disarmed" + (managedConfigured ? " | managed permission not granted" : ""),

@@ -75,6 +75,17 @@ public final class LocatorSearchSmoke {
             crossing.y1()<=100, "near-plane clipping");
         check(LocatorProjection.clip(new LocatorProjection.Point(Double.NaN,0,0,1),b,200,100)==null,
             "reject invalid coordinate");
+        double[][] directions = {{0,-10},{10,-10},{10,0},{10,10},{0,10},{-10,10},{-10,0},{-10,-10}};
+        String[] names = {"N","NE","E","SE","S","SW","W","NW"};
+        for (int i=0; i<names.length; i++)
+            check(LocatorSearch.compass(directions[i][0], directions[i][1]).equals(names[i]), "compass " + names[i]);
+        check(LocatorSearch.compass(0,0).equals("Here") &&
+            LocatorSearch.compass(.5,-.5).equals("Here"), "suppress close horizontal direction");
+        check(LocatorSearch.compass(0,-1).equals("N"), "one block threshold");
+        check(LocatorSearch.compass(4,-10).equals("N") &&
+            LocatorSearch.compass(5,-10).equals("NE") &&
+            LocatorSearch.compass(-4,-10).equals("N") &&
+            LocatorSearch.compass(-5,-10).equals("NW"), "octant boundaries");
         System.out.println("Locator search smoke tests passed.");
     }
 }

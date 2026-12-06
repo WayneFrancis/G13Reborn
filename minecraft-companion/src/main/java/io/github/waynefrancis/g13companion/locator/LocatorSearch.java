@@ -17,6 +17,26 @@ public final class LocatorSearch {
         return x*x + y*y + z*z;
     }
 
+    /** Absolute eight-point horizontal bearing: +X east, +Z south.
+     * Within one horizontal block, suppress unstable compass directions.
+     */
+    public static String compass(double dx, double dz) {
+        if (!Double.isFinite(dx) || !Double.isFinite(dz) || Math.hypot(dx, dz) < 1.0)
+            return "Here";
+        double degrees = Math.toDegrees(Math.atan2(dx, -dz));
+        int sector = Math.floorMod((int)Math.floor((degrees + 22.5) / 45.0), 8);
+        return switch (sector) {
+            case 0 -> "N";
+            case 1 -> "NE";
+            case 2 -> "E";
+            case 3 -> "SE";
+            case 4 -> "S";
+            case 5 -> "SW";
+            case 6 -> "W";
+            default -> "NW";
+        };
+    }
+
     public static boolean expired(long started, long now) {
         return expired(started, now, LIFETIME_NANOS);
     }

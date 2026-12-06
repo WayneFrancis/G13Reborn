@@ -307,8 +307,9 @@ public final class ClientLocator {
             double distance = p.distanceTo(player);
             String item = nearest.entity() == null ? "" :
                 nearest.entity().getItem().getHoverName().getString() + " x" + nearest.entity().getItem().getCount() + " | ";
-            String detail = String.format(Locale.ROOT, "%s%.1fm | X %d Y %d Z %d | %+.0f vertical",
-                item, distance, (int)Math.floor(p.x), (int)Math.floor(p.y), (int)Math.floor(p.z), p.y-player.y);
+            String bearing = LocatorSearch.compass(p.x-player.x, p.z-player.z);
+            String detail = String.format(Locale.ROOT, "%s%.1fm %s | X %d Y %d Z %d | %+.0f vertical",
+                item, distance, bearing, (int)Math.floor(p.x), (int)Math.floor(p.y), (int)Math.floor(p.z), p.y-player.y);
             graphics.drawString(mc.font, detail, 6, 44, color, true);
         }
     }

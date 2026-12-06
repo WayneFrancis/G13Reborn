@@ -935,3 +935,7 @@ Optional through-wall mode draws at NeoForge AFTER_LEVEL (after transparency com
 ### 0.25.2 screen-space through-wall wireframes
 
 Replaces the unsuccessful 0.25.1 late world rendering approach. Through-wall mode samples the world camera matrices at AFTER_LEVEL, projects block/item box corners into HUD coordinates, clips segments against the homogeneous view volume, and draws the wireframe at RenderGuiEvent.Post. No world framebuffer binding or depth-state changes. Normal outlines use the original AFTER_PARTICLES RenderType.lines path. Settings save clears the search; actionbar reminds player to start a new search. HUD identifies `through-wall (HUD)` or `HUD camera unavailable`. Runtime perspective alignment, shader compatibility, and normal-mode regression require physical tests. No new data access. Companion rebuild only.
+
+### 0.25.3 locator compass direction
+
+Nearest-result HUD adds absolute N/NE/E/SE/S/SW/W/NW using Minecraft +X east and +Z south, relative to player position, independent of camera facing. Here means less than one block of horizontal separation; vertical offset and 3D distance still shown. Works for both block and drop search modes, unchanged rendering/settings/keys. Companion rebuild only.

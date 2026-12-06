@@ -6,10 +6,10 @@ import java.util.Properties;
 
 /** Bounded, client-local settings. No game or renderer dependencies. */
 public record LocatorSettings(int radius, int seconds, boolean throughWalls) {
-    public static final LocatorSettings DEFAULT = new LocatorSettings(32, 60, false);
     public static final int MAX_RADIUS = 64;
     private static final int[] RADII = {16, 32, 48, 64};
     private static final int[] DURATIONS = {30, 60, 120, 300};
+    public static final LocatorSettings DEFAULT = new LocatorSettings(32, 60, false);
 
     public LocatorSettings {
         if (!allowed(RADII, radius) || !allowed(DURATIONS, seconds))

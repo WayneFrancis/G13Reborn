@@ -2,6 +2,7 @@ package io.github.waynefrancis.g13companion.locator;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.gui.screens.Screen;
 import net.neoforged.fml.loading.FMLPaths;
@@ -237,21 +238,47 @@ public final class ClientLocator {
     }
 
     private void renderWorld(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        boolean late = settings.throughWalls() && !throughWallFailed;
+        // The particle event can occur on a separate framebuffer before
+        // transparency compositing. Draw the optional overlay after that
+        // composition, with the world camera matrix and main framebuffer.
+        var requiredStage = late ? RenderLevelStageEvent.Stage.AFTER_LEVEL :
+            RenderLevelStageEvent.Stage.AFTER_PARTICLES;
+        if (event.getStage() != requiredStage) return;
         Minecraft mc = Minecraft.getInstance();
         if (!visibleSession(mc) || marks.isEmpty()) return;
-        PoseStack pose = event.getPoseStack();
-        if (pose == null) return;
-        Vec3 camera = event.getCamera().getPosition();
-        var buffers = mc.renderBuffers().bufferSource();
-        RenderType type = RenderType.lines();
-        if (settings.throughWalls() && !throughWallFailed) {
-            try { type = LocatorRenderTypes.THROUGH_WALLS; }
-            catch (LinkageError | RuntimeException e) {
-                throughWallFailed = true;
-                LogUtils.getLogger().warn("G13Reborn locator: through-wall render type unavailable; using normal lines", e);
-            }
+        if (!late) {
+            drawMarks(mc, event.getPoseStack(), event.getCamera().getPosition(), RenderType.lines());
+            return;
         }
+        RenderType type;
+        try { type = LocatorRenderTypes.THROUGH_WALLS; }
+        catch (LinkageError | RuntimeException e) {
+            throughWallFailed = true;
+            LogUtils.getLogger().warn("G13Reborn locator: through-wall render type unavailable; using normal lines next frame", e);
+            return;
+        }
+
+        // AFTER_LEVEL has a fresh pose stack and the level renderer has
+        // finished its own model-view scope. Explicitly install the event
+        // camera transform, then restore the caller's matrix even on error.
+        // MAIN_TARGET's render-state shard does not itself bind a framebuffer.
+        var modelView = RenderSystem.getModelViewStack();
+        modelView.pushMatrix();
+        try {
+            modelView.set(event.getModelViewMatrix());
+            RenderSystem.applyModelViewMatrix();
+            mc.getMainRenderTarget().bindWrite(false);
+            drawMarks(mc, new PoseStack(), event.getCamera().getPosition(), type);
+        } finally {
+            modelView.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+        }
+    }
+
+    private void drawMarks(Minecraft mc, PoseStack pose, Vec3 camera, RenderType type) {
+        if (pose == null) return;
+        var buffers = mc.renderBuffers().bufferSource();
         var lines = buffers.getBuffer(type);
         float r = mode == Mode.BLOCK ? .12f : 1f;
         float g = mode == Mode.BLOCK ? .95f : .72f;
@@ -287,7 +314,7 @@ public final class ClientLocator {
         if (cursor != null) status += " | scanning " + cursor.percent() + "%";
         if (found > LocatorSearch.MAX_MARKERS) status += " (nearest " + LocatorSearch.MAX_MARKERS + ")";
         if (incomplete) status += " | loaded chunks only";
-        if (settings.throughWalls()) status += throughWallFailed ? " | normal fallback" : " | through-wall";
+        if (settings.throughWalls()) status += throughWallFailed ? " | normal fallback" : " | through-wall (late)";
         graphics.drawString(mc.font, status, 6, 32, color, true);
         if (nearest != null) {
             Vec3 p = nearest.position();

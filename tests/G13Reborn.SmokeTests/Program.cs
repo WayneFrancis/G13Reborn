@@ -237,6 +237,12 @@ Check(MinecraftCompanionView.DescribeActivation(statusFixture with { ManagedArme
     true, false, false, true, false, "").Text.Contains("verify suspension"), "Unexpected active lease while stopped is visible");
 Check(MinecraftCompanionClient.SafeDiagnostic("token " + new string('a', 64)) == "token [redacted]",
     "Status diagnostics redact hexadecimal pairing tokens");
+ushort[] expectedFunctionScans = [0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x76];
+Check(Enumerable.Range(0x7C, 12).Select(vk => ExtendedFunctionKeys.ScanCode((ushort)vk)).SequenceEqual(expectedFunctionScans),
+    "F13-F24 map to distinct GLFW-compatible set-1 scan codes");
+Check(ExtendedFunctionKeys.ScanCode(0x7B) == 0 && ExtendedFunctionKeys.ScanCode(0x88) == 0 &&
+    ExtendedFunctionKeys.ScanCode(0x41) == 0 && ExtendedFunctionKeys.ScanCode(0xA3) == 0,
+    "Unrelated keyboard inputs keep existing virtual-key path");
 Console.WriteLine("Automatic profile switching tests passed.");
 
 

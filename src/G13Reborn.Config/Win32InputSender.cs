@@ -14,6 +14,7 @@ internal static class Win32InputSender
     private const uint InputKeyboard = 1;
     private const uint KeyUp = 0x0002;
     private const uint UnicodeKey = 0x0004;
+    private const uint ScanCodeKey = 0x0008;
     private const uint ExtendedKey = 0x0001;
     private const uint MouseLeftDown = 0x0002;
     private const uint MouseLeftUp = 0x0004;
@@ -122,16 +123,21 @@ internal static class Win32InputSender
                 $"Windows accepted only {inserted} of {events.Length} text input events.");
     }
 
-    private static Input Key(ushort vk, bool released) => new()
+    private static Input Key(ushort vk, bool released)
     {
-        Type = InputKeyboard,
-        Keyboard = new KeyInput
+        // GLFW identifies these high function keys using the PC scan code.
+        // Send the same set-1 code on press/release, and leave every other
+        // key on its existing virtual-key path.
+        ushort scan = ExtendedFunctionKeys.ScanCode(vk);
+        return new Input
         {
-            Vk = vk,
-            Flags = (released ? KeyUp : 0u) |
-                (IsExtended(vk) ? ExtendedKey : 0u)
-        }
-    };
+            Type = InputKeyboard,
+            Keyboard = scan != 0
+                ? new KeyInput { Scan = scan, Flags = ScanCodeKey | (released ? KeyUp : 0u) }
+                : new KeyInput { Vk = vk, Flags = (released ? KeyUp : 0u) |
+                    (IsExtended(vk) ? ExtendedKey : 0u) }
+        };
+    }
 
     private static bool IsExtended(ushort vk) =>
         vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E or 0x6F or 0x5B or 0x5C;

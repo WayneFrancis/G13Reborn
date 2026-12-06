@@ -4,7 +4,7 @@ loaderVersion="[4,)"
 license="Not specified"
 [[mods]]
 modId="g13companion"
-version="0.23.0"
+version="0.24.0"
 displayName="G13Reborn Minecraft Companion"
 description='''Local G13Reborn input companion and independent client-side block and dropped item locators.'''
 [[dependencies.g13companion]]
@@ -17,6 +17,13 @@ side="CLIENT"
 modId="minecraft"
 type="required"
 versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.g13companion]]
+modId="jei"
+type="optional"
+versionRange="[19,20)"
 ordering="NONE"
 side="CLIENT"
 

@@ -4,7 +4,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 group = 'io.github.waynefrancis'
-version = '0.23.0'
+version = '0.24.0'
 base { archivesName = 'g13reborn-minecraft-companion' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 neoForge {
@@ -12,6 +12,16 @@ neoForge {
     mods {
         g13companion { sourceSet sourceSets.main }
     }
+}
+// Compile against the stable Minecraft 1.21.1 JEI public API only.
+repositories {
+    maven {
+        url = 'https://maven.blamejared.com'
+        content { includeGroup 'mezz.jei' }
+    }
+}
+dependencies {
+    compileOnly 'mezz.jei:jei-1.21.1-common-api:19.21.0.243'
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 

@@ -83,10 +83,16 @@ public final class ClientLocator {
             if (!entry.getValue().isActiveAndMatches(input)) continue;
             event.setCanceled(true);
             if (!heldScreenKeys.add(event.getKeyCode())) return;
-            var slot = container.getSlotUnderMouse();
-            // No fallback to a held item when the user points at an empty GUI slot.
-            ItemStack stack = slot == null ? ItemStack.EMPTY : slot.getItem();
-            start(mc, entry.getKey(), stack);
+            // Search/clear all never depends on a hovered ingredient. For
+            // targeted searches use the visible JEI ingredient first, then
+            // actual inventory slots. No fallback to main hand in a GUI.
+            Mode requested = entry.getKey();
+            ItemStack stack = requested == Mode.BLOCK || requested == Mode.DROP
+                ? LocatorHover.select(() -> {
+                    var slot = container.getSlotUnderMouse();
+                    return slot == null ? ItemStack.EMPTY : slot.getItem();
+                }) : ItemStack.EMPTY;
+            start(mc, requested, stack);
             return;
         }
     }
@@ -103,10 +109,10 @@ public final class ClientLocator {
         if (requested == Mode.CLEAR) { clear(); message(mc, "Locator cleared."); return; }
         if (!ready(mc)) return;
         if (requested == Mode.BLOCK && !(stack.getItem() instanceof BlockItem)) {
-            message(mc, "Locator: hover or hold a block item."); return;
+            message(mc, "Locator: hover over a block item in inventory or JEI, or hold one."); return;
         }
         if (requested == Mode.DROP && stack.isEmpty()) {
-            message(mc, "Locator: hover or hold an item, or use Find all dropped items."); return;
+            message(mc, "Locator: hover over an item in inventory or JEI, hold one, or use Find all dropped items."); return;
         }
         clear();
         mode = requested;

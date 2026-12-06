@@ -85,11 +85,9 @@ public sealed class MainForm : Form
     private readonly Dictionary<DeviceFamily, Button> _deviceNavigation = new();
     private readonly Dictionary<DeviceFamily, Label> _deviceAvailability = new();
     private readonly Label _scanStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0) };
-    private readonly Label _forwardingStatus = new() { AutoSize = true, MaximumSize = new Size(180, 0), Text = "Stopped" };
-    private readonly Label _lgsWarning = new() { AutoSize = true, MaximumSize = new Size(174, 0),
-        ForeColor = Color.DarkRed, Visible = false };
-    private readonly Label _outputWarning = new() { AutoSize = true, MaximumSize = new Size(174, 0),
-        ForeColor = Color.DarkRed, Visible = false };
+    private readonly Label _forwardingLed = new() { Text = "●", AutoSize = true, ForeColor = Color.Firebrick };
+    private readonly Label _lgsWarning = new() { AutoSize = true, ForeColor = Color.DarkGoldenrod, Visible = false };
+    private readonly Label _outputWarning = new() { AutoSize = true, ForeColor = Color.DarkGoldenrod, Visible = false };
     private DateTime _nextLgsPoll = DateTime.MinValue;
     private bool _startingForwarding;
     private bool _stoppingForwarding;
@@ -101,7 +99,10 @@ public sealed class MainForm : Form
     private readonly Button _minecraftDisarm = new() { Text = "Disarm", AutoSize = true };
     private bool _minecraftAnalog;
     private string _stickForward = "W", _stickBackward = "S", _stickLeft = "A", _stickRight = "D";
-    private readonly Label _minecraftState = new() { AutoSize = true, Text = "Minecraft: not read" };
+    private readonly Label _minecraftState = new() { AutoSize = false, AutoEllipsis = true, Text = "Minecraft: not read" };
+    private readonly Label _minecraftLed = new() { Text = "●", AutoSize = true, ForeColor = Color.Firebrick };
+    private bool _statusReadBusy;
+    private DateTime _nextStatusRead = DateTime.MinValue;
     private bool _minecraftBusy;
     private bool _managedBusy, _managedBlocked, _managedMayBeActive, _managedExplicitlyStopped;
     private CompanionJoystickDevice? _managedDevice;
@@ -186,7 +187,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 8,
+            RowCount = 7,
             Padding = new Padding(12)
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -196,7 +197,6 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
         _g13Workspace = root;
         _workspace.Controls.Add(root);
         BuildWorkspaceShell();
@@ -247,7 +247,7 @@ public sealed class MainForm : Form
         });
         root.Controls.Add(layersBar, 0, 4);
         var minecraftBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        minecraftBar.Controls.AddRange(new Control[] { _manageMinecraft, _minecraftRefresh, _minecraftArm, _minecraftDisarm, _minecraftState });
+        minecraftBar.Controls.AddRange(new Control[] { _manageMinecraft, _minecraftRefresh, _minecraftArm, _minecraftDisarm });
         root.Controls.Add(minecraftBar, 0, 5);
         _minecraftRefresh.Click += async (_, _) => await RefreshMinecraftAsync();
         _minecraftArm.Click += async (_, _) => await ActivateMinecraftAsync(true);
@@ -310,18 +310,6 @@ public sealed class MainForm : Form
             _status.Text = "Invalid cell value: " + e.Exception?.Message;
         };
         root.Controls.Add(_grid, 0, 6);
-
-        var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
-        bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _activeProfileInfo.Dock = DockStyle.Fill;
-        _status.Dock = DockStyle.Fill;
-        _activity.Dock = DockStyle.Fill;
-        bottom.Controls.Add(_activeProfileInfo, 0, 0);
-        bottom.Controls.Add(_status, 0, 1);
-        bottom.Controls.Add(_activity, 0, 2);
-        root.Controls.Add(bottom, 0, 7);
 
         _profiles.SelectionChangeCommitted += (_, _) => ProfileSelected();
         _addProfile.Click += (_, _) => CloneProfile();
@@ -420,11 +408,12 @@ public sealed class MainForm : Form
 
     private void BuildWorkspaceShell()
     {
-        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
             Margin = Padding.Empty, Padding = Padding.Empty };
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var sidebar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
             WrapContents = false, AutoScroll = true, Padding = new Padding(10),
             BackColor = SystemColors.Control };
@@ -455,7 +444,6 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(_scanStatus);
         sidebar.Controls.Add(new Label { Text = "G13 FORWARDING", AutoSize = true,
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 24, 3, 3) });
-        sidebar.Controls.Add(_forwardingStatus);
         sidebar.Controls.Add(_forwardingButton);
         _hideToTray.Click += (_, _) => HideWorkspaceToTray();
         sidebar.Controls.Add(_hideToTray);
@@ -470,10 +458,10 @@ public sealed class MainForm : Form
         var conflicts = new Button { Text = "Assignment conflicts...", Width = 174, Height = 30 };
         conflicts.Click += (_, _) => ShowAssignmentConflicts();
         sidebar.Controls.Add(conflicts);
-        var companion = new Button { Text = "Minecraft companion...", Width = 174, Height = 30 };
+        var companion = new Button { Text = "Minecraft pairing...", Width = 174, Height = 30 };
         companion.Click += (_, _) =>
         {
-            if (_minecraftBusy || _managedBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
+            if (_minecraftBusy || _managedBusy || _statusReadBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
             _companionDialogOpen = true;
             try
             {
@@ -482,13 +470,36 @@ public sealed class MainForm : Form
             }
             finally { _companionDialogOpen = false; }
             ResetManagedAttempt();
+            _managedStatus = "";
+            _nextStatusRead = DateTime.MinValue;
             RenderMinecraftState();
         };
         sidebar.Controls.Add(companion);
-        sidebar.Controls.Add(_lgsWarning);
-        sidebar.Controls.Add(_outputWarning);
         shell.Controls.Add(sidebar, 0, 0);
         shell.Controls.Add(_workspace, 1, 0);
+        // Shared status panel stays visible even when editing the K8850.
+        var statusPanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
+            ColumnCount = 2, Padding = new Padding(8), BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(8, 0, 8, 8) };
+        statusPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 26));
+        statusPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _activeProfileInfo.Dock = DockStyle.Fill;
+        _minecraftState.Dock = DockStyle.Fill;
+        statusPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        statusPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        statusPanel.Controls.Add(_forwardingLed, 0, 0);
+        statusPanel.Controls.Add(_activeProfileInfo, 1, 0);
+        statusPanel.Controls.Add(_minecraftLed, 0, 1);
+        statusPanel.Controls.Add(_minecraftState, 1, 1);
+        foreach (var label in new[] { _lgsWarning, _outputWarning, _status, _activity })
+        {
+            label.Dock = DockStyle.Fill;
+            label.AutoSize = true;
+            statusPanel.Controls.Add(label);
+            statusPanel.SetColumnSpan(label, 2);
+        }
+        shell.Controls.Add(statusPanel, 0, 1);
+        shell.SetColumnSpan(statusPanel, 2);
         Controls.Add(shell);
     }
 
@@ -782,24 +793,65 @@ public sealed class MainForm : Form
     private void RenderMinecraftState()
     {
         foreach (DataGridViewRow row in _grid.Rows) RenderMinecraftRow(row);
-        var snapshot = _minecraftSession.Snapshot;
-        var device = MinecraftCompanionView.UniqueVJoy(snapshot);
-        _minecraftState.Text = _minecraftBusy ? "Minecraft: reading / updating..." :
-            snapshot == null ? "Minecraft: not read" :
-            device?.File == null ? "Minecraft: vJoy unavailable (last read)" :
-            device.ActiveRevision.Length != 0 ?
-                (device.ActiveRevision == device.Revision ? "Minecraft: armed (last read)" :
-                    "Minecraft: active differs from saved (last read)") :
-                snapshot.JoystickTrialArmed ? "Minecraft: another trial armed (last read)" :
-                    "Minecraft: disarmed (last read)";
-        if (!_minecraftBusy && snapshot?.AnalogArmOption == true && snapshot.JoystickTrialArmed)
-            _minecraftState.Text += snapshot.AnalogMovementEnabled ? " | analog ON" : " | analog OFF";
+        RenderActivationStatus();
         UpdateMinecraftControls();
+    }
+
+    private void RenderActivationStatus()
+    {
+        var snapshot = _minecraftSession.Snapshot;
+        bool stale = DateTime.UtcNow - _minecraftSession.SnapshotReadUtc > TimeSpan.FromSeconds(8);
+        var status = MinecraftCompanionView.DescribeActivation(snapshot, MinecraftPaired, stale, _running,
+            _activeProfile?.ManageMinecraftActivation == true || (!_running && _manageMinecraft.Checked),
+            _minecraftBusy, _managedStatus);
+        _minecraftState.Text = status.Text;
+        _minecraftLed.ForeColor = status.Tone switch
+        {
+            MinecraftCompanionView.StatusTone.Active => Color.ForestGreen,
+            MinecraftCompanionView.StatusTone.Warning => Color.DarkGoldenrod,
+            _ => Color.Firebrick
+        };
+    }
+
+    // Read only while the main application is foregrounded and no other
+    // companion operation is running. Avoid competing with managed heartbeat
+    // or repeatedly fetching ATM10's full action list during gameplay.
+    private async Task ReadIdleMinecraftStatusAsync()
+    {
+        if (!MinecraftPaired || _statusReadBusy || _minecraftBusy || _managedBusy || _companionDialogOpen ||
+            IsDisposed || DateTime.UtcNow < _nextStatusRead || !ForegroundExecutable.Capture().IsOwnProcess)
+            return;
+        _nextStatusRead = DateTime.UtcNow.AddSeconds(4);
+        _statusReadBusy = true;
+        int port = _minecraftSession.Port;
+        string token = _minecraftSession.Token;
+        try
+        {
+            var fresh = await MinecraftCompanionClient.ReadActionsAsync(port, token);
+            if (IsDisposed || port != _minecraftSession.Port || token != _minecraftSession.Token) return;
+            bool previouslyAllowed = _minecraftSession.Snapshot?.ManagedAllowed == true;
+            _minecraftSession.Snapshot = fresh;
+            if (!fresh.ManagedArmed) { _managedDevice = null; _managedMayBeActive = false; }
+            if (!fresh.ManagedAllowed) _managedExplicitlyStopped = false;
+            else if (!previouslyAllowed && !_managedExplicitlyStopped) ResetManagedAttempt();
+            if (fresh.JoystickTrialArmed && !fresh.ManagedArmed) _managedStatus = "";
+            RenderMinecraftState();
+        }
+        catch (Exception)
+        {
+            if (!IsDisposed && port == _minecraftSession.Port && token == _minecraftSession.Token)
+                _minecraftSession.Snapshot = null;
+        }
+        finally
+        {
+            _statusReadBusy = false;
+            if (!IsDisposed) { RenderActivationStatus(); UpdateMinecraftControls(); }
+        }
     }
 
     private void UpdateMinecraftControls()
     {
-        bool ready = !_minecraftBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
+        bool ready = !_minecraftBusy && !_statusReadBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
         var snapshot = _minecraftSession.Snapshot;
         var device = MinecraftCompanionView.UniqueVJoy(snapshot);
         _minecraftRefresh.Enabled = ready && !_managedBusy;
@@ -813,7 +865,7 @@ public sealed class MainForm : Form
 
     private async Task RefreshMinecraftAsync()
     {
-        if (_minecraftBusy || _managedBusy || !MinecraftPaired) return;
+        if (_minecraftBusy || _managedBusy || _statusReadBusy || !MinecraftPaired) return;
         _minecraftBusy = true; RenderMinecraftState();
         try
         {
@@ -833,7 +885,7 @@ public sealed class MainForm : Form
 
     private async Task ActivateMinecraftAsync(bool arm)
     {
-        if (_minecraftBusy || _managedBusy || !MinecraftPaired) return;
+        if (_minecraftBusy || _managedBusy || _statusReadBusy || !MinecraftPaired) return;
         if (!arm && (_managedDevice != null || _minecraftSession.Snapshot?.ManagedAllowed == true ||
             _minecraftSession.Snapshot?.ManagedArmed == true))
         {
@@ -890,6 +942,9 @@ public sealed class MainForm : Form
                 verified.JoystickTrialArmed)
                 throw new InvalidDataException("Activation acknowledged but not verified. Refresh before retrying.");
             _minecraftSession.Snapshot = verified;
+            _managedStatus = "";
+            _managedDevice = null;
+            _managedMayBeActive = false;
             _status.Text = arm ? "Minecraft armed and verified. Release buttons and centre stick before playing." :
                 "Minecraft disarmed and verified. Saved bindings retained.";
         }
@@ -957,7 +1012,7 @@ public sealed class MainForm : Form
     // saved pairing and only the explicitly opted-in active forwarding profile.
     private async Task RefreshManagedMinecraftAsync()
     {
-        if (_managedBusy || _minecraftBusy || _companionDialogOpen || IsDisposed ||
+        if (_managedBusy || _minecraftBusy || _statusReadBusy || _companionDialogOpen || IsDisposed ||
             DateTime.UtcNow < _nextManagedPoll) return;
         _nextManagedPoll = DateTime.UtcNow.AddMilliseconds(500);
         if (_managedPort != _minecraftSession.Port || _managedToken != _minecraftSession.Token)
@@ -993,6 +1048,8 @@ public sealed class MainForm : Form
                     // last accepted lease will expire without further input.
                     _managedMayBeActive = false;
                     await MinecraftCompanionClient.ManageJoystickAsync(port, token, "managed-suspend");
+                    if (_minecraftSession.Snapshot is { ManagedArmed: true } suspended)
+                        _minecraftSession.Snapshot = suspended with { ManagedActive = false };
                 }
                 if (!_managedBlocked && !_managedExplicitlyStopped)
                     _managedStatus = candidate == null ? "Managed input suspended." :
@@ -1046,6 +1103,10 @@ public sealed class MainForm : Form
             _managedMayBeActive = true; // even a lost acknowledgment may have started a lease
             await MinecraftCompanionClient.ManageJoystickAsync(port, token,
                 MinecraftCompanionClient.ManagedRunCommand(target, _managedAnalog));
+            // Acknowledgment confirms the lease and exact requested plan.
+            if (_minecraftSession.Snapshot is { } acknowledged)
+                _minecraftSession.Snapshot = acknowledged with { ManagedAllowed = true, ManagedArmed = true,
+                    ManagedActive = true, JoystickTrialArmed = true, AnalogMovementEnabled = _managedAnalog };
             _managedStatus = ManagedCandidate() == null ? "Managed input: suspending..." :
                 "Managed input active (last acknowledged).";
         }
@@ -1059,12 +1120,14 @@ public sealed class MainForm : Form
             {
                 _managedBlocked = true;
                 _managedStatus = "Managed input rejected; refresh after checking permission, plan and focus.";
+                _minecraftSession.Snapshot = null;
             }
         }
         catch (Exception e)
         {
             _managedBlocked = true;
             _managedStatus = "Managed input not verified; lease expires. " + e.Message;
+            _minecraftSession.Snapshot = null;
         }
         finally
         {
@@ -1213,7 +1276,7 @@ public sealed class MainForm : Form
                     profile.ThumbstickSensitivityPercent, profile.ThumbstickCurveExponent, profile.ThumbstickMode,
                     profile.MinecraftAnalogMovement, profile.ThumbstickForward, profile.ThumbstickBackward,
                     profile.ThumbstickLeft, profile.ThumbstickRight, ThumbstickSettingsDialog.KeyNames(digital),
-                    _vJoy is null ? "vJoy off" : axes ? "vJoy last command" : "vJoy centred");
+                    _vJoy is null ? "vJoy off" : axes ? (_analogSwitchGate.WaitingForNeutral ? "Waiting for physical centre" : "vJoy last command") : "vJoy centred");
             }
         }, monitoring ? null : (_devices.SelectedItem as DeviceChoice)?.Info,
             (double)_deadzone.Value / 100, _invertY.Checked);
@@ -2145,6 +2208,7 @@ public sealed class MainForm : Form
         string activeLayerName;
         string stickMode;
         bool waitingForNeutral;
+        (double X, double Y) commandedAxes;
         lock (_gate)
         {
             activeName = _activeProfile?.Name ?? "(stopped)";
@@ -2154,13 +2218,14 @@ public sealed class MainForm : Form
             stickMode = _activeProfile is { } p ? ModeName(p.ThumbstickMode, p.MinecraftAnalogMovement) : "—";
             waitingForNeutral = _vJoy != null && _activeProfile?.ThumbstickMode == ThumbstickOutputMode.Analog &&
                 _analogSwitchGate.WaitingForNeutral;
+            commandedAxes = _vJoy?.LastCommandedAxes ?? (0.0, 0.0);
         }
         _activeProfileInfo.Text = _running
             ? "Active forwarding: " + activeName + activeLayerName + " | " + stickMode +
                 " | " + _profileReason + (waitingForNeutral ? " | Centre stick" : "")
             : "Active forwarding: stopped";
-        _forwardingStatus.Text = _startingForwarding ? "Starting..." : _stoppingForwarding ? "Stopping..." :
-            _running ? "Running: " + activeName + activeLayerName : "Stopped";
+        _forwardingLed.ForeColor = _startingForwarding || _stoppingForwarding || waitingForNeutral
+            ? Color.DarkGoldenrod : _running ? Color.ForestGreen : Color.Firebrick;
         if (_running)
         {
             MappingProfile? active;
@@ -2176,11 +2241,9 @@ public sealed class MainForm : Form
             _outputWarning.Visible = warnings.Count > 0;
         }
         else _outputWarning.Visible = false;
-        if (_manageMinecraft.Checked || _activeProfile?.ManageMinecraftActivation == true || _managedDevice != null || _managedExplicitlyStopped)
-        {
-            if (!_minecraftBusy && _managedStatus.Length != 0) _minecraftState.Text = _managedStatus;
-        }
+        RenderActivationStatus();
         _ = RefreshManagedMinecraftAsync();
+        _ = ReadIdleMinecraftStatusAsync();
         if (_trayIcon?.Visible == true) RefreshTrayState();
         int selectedLedLayer = Interlocked.Exchange(ref _pendingLayerLedUpdate, 0);
         if (_running && selectedLedLayer != 0)
@@ -2188,7 +2251,8 @@ public sealed class MainForm : Form
         _activity.Text =
             $"HID input reports: {Interlocked.Read(ref _inputReports):N0}  |  " +
             $"Processed reports: {Interlocked.Read(ref _forwardedReports):N0}  |  " +
-            $"Stick X/Y: {Volatile.Read(ref _lastX)}/{Volatile.Read(ref _lastY)}  |  " +
+            $"Stick raw X/Y: {Volatile.Read(ref _lastX)}/{Volatile.Read(ref _lastY)}  |  " +
+            $"vJoy X/Y: {commandedAxes.X:F2}/{commandedAxes.Y:F2}  |  " +
             $"Pressed controls: {Volatile.Read(ref _pressedCount)}" +
             (playingMacro is null ? "" : $"  |  Macro: {playingMacro}");
 

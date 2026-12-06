@@ -3,6 +3,38 @@ namespace G13Reborn.Config;
 /// <summary>Pure view and key-ID helpers; independent of WinForms and device state.</summary>
 internal static class MinecraftCompanionView
 {
+    internal enum StatusTone { Inactive, Active, Warning }
+    internal sealed record ActivationStatus(string Text, StatusTone Tone);
+
+    // A verified manual arm must never be overridden by old managed messages.
+    // A lease acknowledgment is not evidence that gameplay is currently eligible.
+    internal static ActivationStatus DescribeActivation(CompanionSnapshot? snapshot,
+        bool paired, bool stale, bool forwarding, bool managedConfigured,
+        bool busy, string managedDetail)
+    {
+        if (!paired) return new("Minecraft: not paired", StatusTone.Inactive);
+        if (busy) return new("Minecraft: reading / updating...", StatusTone.Warning);
+        if (snapshot == null || stale)
+            return new("Minecraft: current state unknown — refresh pairing or status", StatusTone.Warning);
+        string analog = snapshot.AnalogMovementEnabled ? "analog ON" : "analog OFF";
+        if (snapshot.JoystickTrialArmed && !snapshot.ManagedArmed)
+            return new("Minecraft: manual bindings armed | " + analog +
+                (forwarding ? "" : " | forwarding stopped"), forwarding ? StatusTone.Active : StatusTone.Warning);
+        if (snapshot.ManagedArmed)
+        {
+            if (snapshot.ManagedActive && forwarding)
+                return new("Minecraft: managed lease active | " + analog, StatusTone.Active);
+            return new("Minecraft: managed bindings suspended | authorization retained", StatusTone.Warning);
+        }
+        if (snapshot.ManagedAllowed)
+            return new("Minecraft: managed input authorized; waiting for activation" +
+                (managedConfigured ? "" : " (enable on profile)"), StatusTone.Warning);
+        if (managedConfigured && managedDetail.Length > 0)
+            return new("Minecraft: disarmed | " + managedDetail, StatusTone.Warning);
+        return new("Minecraft: disarmed" + (managedConfigured ? " | managed permission not granted" : ""),
+            managedConfigured ? StatusTone.Warning : StatusTone.Inactive);
+    }
+
     internal static CompanionJoystickDevice? UniqueVJoy(CompanionSnapshot? snapshot)
     {
         var devices = snapshot?.JoystickDevices?.Where(d => d.Name == "vJoy Device").ToArray();

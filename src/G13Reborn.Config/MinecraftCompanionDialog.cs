@@ -5,7 +5,13 @@ internal sealed class MinecraftCompanionSession
 {
     internal int Port { get; set; } = 37613;
     internal string Token { get; set; } = "";
-    internal CompanionSnapshot? Snapshot { get; set; }
+    private CompanionSnapshot? _snapshot;
+    internal DateTime SnapshotReadUtc { get; private set; } = DateTime.MinValue;
+    internal CompanionSnapshot? Snapshot
+    {
+        get => _snapshot;
+        set { _snapshot = value; SnapshotReadUtc = value == null ? DateTime.MinValue : DateTime.UtcNow; }
+    }
     internal MinecraftCompanionSession()
     {
         var saved = MinecraftPairingStore.Load();
@@ -20,7 +26,7 @@ internal sealed class MinecraftCompanionDialog : Form
     private readonly TextBox _token = new() { UseSystemPasswordChar = true, Width = 285, MaxLength = 64,
         PlaceholderText = "64-character pairing token" };
     private readonly Button _forget = new() { Text = "Forget pairing", AutoSize = true };
-    private readonly Button _read = new() { Text = "Read live actions", AutoSize = true };
+    private readonly Button _read = new() { Text = "Connect / refresh", AutoSize = true };
     private readonly Button _edit = new() { Text = "Change selected binding...", AutoSize = true, Enabled = false };
     private readonly Button _joystick = new() { Text = "Joystick assignments...", AutoSize = true, Enabled = false };
     private readonly TextBox _search = new() { Width = 220, PlaceholderText = "Filter text" };
@@ -61,7 +67,7 @@ internal sealed class MinecraftCompanionDialog : Form
         _port.Value = Math.Clamp(session.Port, 1024, 65535);
         _token.Text = session.Token;
         _snapshot = session.Snapshot;
-        Text = "G13Reborn — Minecraft companion (experimental client)";
+        Text = "G13Reborn — Minecraft pairing and bindings";
         Size = new Size(1080, 650);
         MinimumSize = new Size(750, 430);
         StartPosition = FormStartPosition.CenterParent;
@@ -76,7 +82,7 @@ internal sealed class MinecraftCompanionDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(root);
         root.Controls.Add(new Label { AutoSize = true, Text =
-            "Manual local pairing. Keyboard edits require the disconnected config screen. Live joystick edits have separate permission." }, 0, 0);
+            "Connect to the local companion, or manage native keyboard and saved joystick bindings." }, 0, 0);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         bar.Controls.AddRange(new Control[] { new Label { Text = "Port", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },
             _port, new Label { Text = "Token", AutoSize = true, Margin = new Padding(3, 8, 3, 0) },

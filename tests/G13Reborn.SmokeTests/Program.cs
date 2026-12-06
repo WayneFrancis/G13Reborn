@@ -219,6 +219,17 @@ Check(ManagedMinecraftPolicy.Eligible(gameProfile, true, true, gameForeground) &
     !ManagedMinecraftPolicy.Eligible(gameProfile, true, true, new("notepad.exe")),
     "Managed activation requires opt-in, forwarding, vJoy and recognized Minecraft");
 gameProfile.ManageMinecraftActivation = false;
+var statusFixture = new CompanionSnapshot("1.21.1", "21.1", "0.22.0", Array.Empty<CompanionAction>(),
+    JoystickTrialArmed: true, AnalogMovementEnabled: true);
+Check(MinecraftCompanionView.DescribeActivation(statusFixture, true, false, true, true, false,
+    "Managed input disarmed").Text.Contains("manual bindings armed"), "Old managed status cannot override manual arm");
+Check(MinecraftCompanionView.DescribeActivation(statusFixture with { ManagedArmed = true, ManagedActive = false },
+    true, false, true, true, false, "").Tone == MinecraftCompanionView.StatusTone.Warning,
+    "Managed suspended is not active");
+Check(MinecraftCompanionView.DescribeActivation(statusFixture, true, true, true, true, false, "").Tone
+    == MinecraftCompanionView.StatusTone.Warning, "Stale snapshot never shows active green");
+Check(MinecraftCompanionView.DescribeActivation(statusFixture, false, false, true, true, false, "").Tone
+    == MinecraftCompanionView.StatusTone.Inactive, "No pairing never shows armed");
 Console.WriteLine("Automatic profile switching tests passed.");
 
 

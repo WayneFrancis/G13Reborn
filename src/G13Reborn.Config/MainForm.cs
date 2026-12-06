@@ -101,6 +101,7 @@ public sealed class MainForm : Form
     private string _stickForward = "W", _stickBackward = "S", _stickLeft = "A", _stickRight = "D";
     private readonly Label _minecraftState = new() { AutoSize = false, AutoEllipsis = true, Text = "Minecraft: not read" };
     private readonly Label _minecraftLed = new() { Text = "●", AutoSize = true, ForeColor = Color.Firebrick };
+    private readonly Button _pairingButton = new() { Text = "Minecraft pairing...", Width = 174, Height = 30 };
     private bool _statusReadBusy;
     private DateTime _nextStatusRead = DateTime.MinValue;
     private bool _minecraftBusy;
@@ -458,8 +459,7 @@ public sealed class MainForm : Form
         var conflicts = new Button { Text = "Assignment conflicts...", Width = 174, Height = 30 };
         conflicts.Click += (_, _) => ShowAssignmentConflicts();
         sidebar.Controls.Add(conflicts);
-        var companion = new Button { Text = "Minecraft pairing...", Width = 174, Height = 30 };
-        companion.Click += (_, _) =>
+        _pairingButton.Click += (_, _) =>
         {
             if (_minecraftBusy || _managedBusy || _statusReadBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
             _companionDialogOpen = true;
@@ -474,7 +474,7 @@ public sealed class MainForm : Form
             _nextStatusRead = DateTime.MinValue;
             RenderMinecraftState();
         };
-        sidebar.Controls.Add(companion);
+        sidebar.Controls.Add(_pairingButton);
         shell.Controls.Add(sidebar, 0, 0);
         shell.Controls.Add(_workspace, 1, 0);
         // Shared status panel stays visible even when editing the K8850.
@@ -819,10 +819,12 @@ public sealed class MainForm : Form
     private async Task ReadIdleMinecraftStatusAsync()
     {
         if (!MinecraftPaired || _statusReadBusy || _minecraftBusy || _managedBusy || _companionDialogOpen ||
-            IsDisposed || DateTime.UtcNow < _nextStatusRead || !ForegroundExecutable.Capture().IsOwnProcess)
+            IsDisposed || DateTime.UtcNow < _nextStatusRead || Form.ActiveForm != this ||
+            !ForegroundExecutable.Capture().IsOwnProcess)
             return;
         _nextStatusRead = DateTime.UtcNow.AddSeconds(4);
         _statusReadBusy = true;
+        UpdateMinecraftControls();
         int port = _minecraftSession.Port;
         string token = _minecraftSession.Token;
         try
@@ -855,7 +857,8 @@ public sealed class MainForm : Form
         var snapshot = _minecraftSession.Snapshot;
         var device = MinecraftCompanionView.UniqueVJoy(snapshot);
         _minecraftRefresh.Enabled = ready && !_managedBusy;
-        _minecraftAction.Enabled = !_minecraftBusy && !_running && !_startingForwarding && !_stoppingForwarding;
+        _pairingButton.Enabled = !_statusReadBusy && !_minecraftBusy && !_managedBusy && !_startingForwarding && !_stoppingForwarding;
+        _minecraftAction.Enabled = !_minecraftBusy && !_managedBusy && !_statusReadBusy && !_running && !_startingForwarding && !_stoppingForwarding;
         bool managed = _managedDevice != null || snapshot?.ManagedAllowed == true || snapshot?.ManagedArmed == true;
         _minecraftArm.Enabled = ready && !_managedBusy && !managed && snapshot?.JoystickActivation == true &&
             !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
@@ -1139,7 +1142,7 @@ public sealed class MainForm : Form
 
     private void AssignMinecraftAction()
     {
-        if (_minecraftBusy || _running || _startingForwarding || _stoppingForwarding) return;
+        if (_minecraftBusy || _managedBusy || _statusReadBusy || _running || _startingForwarding || _stoppingForwarding) return;
         if (_grid.CurrentRow?.Tag is not int bit) return;
         if (_enableLayers.Checked && G13MappingLayers.SelectorBits.Contains(bit))
         {
@@ -1153,7 +1156,7 @@ public sealed class MainForm : Form
         }
         if (_minecraftSession.Token.Length != 64 || !_minecraftSession.Token.All(Uri.IsHexDigit))
         {
-            MessageBox.Show(this, "Pair with Minecraft through Minecraft companion... first.");
+            MessageBox.Show(this, "Pair with Minecraft through Minecraft pairing... first.");
             return;
         }
         CaptureLayerGrid();
@@ -1171,7 +1174,10 @@ public sealed class MainForm : Form
         string control = G13ButtonMappings.PhysicalButtons.First(x => x.Bit == bit).Name;
         using var dialog = new MinecraftPhysicalAssignmentDialog(_minecraftSession,
             $"{_currentName} / M{layer} / {control}", $"{old.Kind} {old.Parameter}", preferred, reserved, allRoutes);
-        var result = dialog.ShowDialog(this);
+        DialogResult result;
+        _companionDialogOpen = true;
+        try { result = dialog.ShowDialog(this); }
+        finally { _companionDialogOpen = false; }
         RenderMinecraftState();
         if (result != DialogResult.OK || dialog.ResultButton is not int button) return;
         _pendingLayerMaps[layer][bit] = new ButtonAction { Kind = MappingKind.VJoyButton,

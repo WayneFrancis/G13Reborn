@@ -5,7 +5,7 @@ import java.util.function.Consumer;
 
 /** Pure bounded search primitives; no Minecraft or rendering dependencies. */
 public final class LocatorSearch {
-    public static final int RADIUS = 32;
+    public static final int RADIUS = 32; // default radius, retained for existing smoke tests
     public static final int MAX_MARKERS = 64;
     public static final int BLOCKS_PER_TICK = 8192;
     public static final long LIFETIME_NANOS = 60_000_000_000L;
@@ -18,7 +18,11 @@ public final class LocatorSearch {
     }
 
     public static boolean expired(long started, long now) {
-        return now - started >= LIFETIME_NANOS;
+        return expired(started, now, LIFETIME_NANOS);
+    }
+
+    public static boolean expired(long started, long now, long lifetimeNanos) {
+        return now - started >= lifetimeNanos;
     }
 
     /** One pass through the enclosing cube; only visits cells in the sphere.
@@ -31,7 +35,7 @@ public final class LocatorSearch {
         private int next;
 
         public Cursor(Cell origin, int radius, int minY, int maxYExclusive) {
-            if (radius < 1 || radius > RADIUS || minY >= maxYExclusive)
+            if (radius < 1 || radius > LocatorSettings.MAX_RADIUS || minY >= maxYExclusive)
                 throw new IllegalArgumentException("Invalid search bounds");
             this.origin = Objects.requireNonNull(origin);
             this.radius = radius;

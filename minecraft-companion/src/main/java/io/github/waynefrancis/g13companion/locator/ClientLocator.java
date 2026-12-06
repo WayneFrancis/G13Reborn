@@ -2,6 +2,11 @@ package io.github.waynefrancis.g13companion.locator;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.logging.LogUtils;
+import net.minecraft.client.gui.screens.Screen;
+import net.neoforged.fml.loading.FMLPaths;
+import java.io.IOException;
+import java.nio.file.Path;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -34,7 +39,7 @@ import java.util.*;
  * Never requests chunks, inventory data, packets, or changes block/entity state.
  */
 public final class ClientLocator {
-    private enum Mode { BLOCK, DROP, ALL_DROPS, CLEAR }
+    private enum Mode { BLOCK, DROP, ALL_DROPS, CLEAR, SETTINGS }
     private record Mark(BlockPos block, ItemEntity entity) {
         Vec3 position() { return block != null ? Vec3.atCenterOf(block) : entity.position(); }
         AABB box() { return block != null ? new AABB(block).inflate(.006) : entity.getBoundingBox().inflate(.18); }
@@ -56,9 +61,17 @@ public final class ClientLocator {
     private long found;
     private int dropRefresh;
     private boolean incomplete;
-    private static final int RADIUS = LocatorSearch.RADIUS;
+    private final Path settingsPath = FMLPaths.CONFIGDIR.get().resolve("g13companion-locator.properties");
+    private LocatorSettings settings = LocatorSettings.DEFAULT;
+    private boolean throughWallFailed;
+    private int radius;
+    private long lifetimeNanos;
 
     public ClientLocator(IEventBus modBus) {
+        try { settings = LocatorSettings.load(settingsPath); }
+        catch (IOException | IllegalArgumentException e) {
+            LogUtils.getLogger().warn("G13Reborn locator: invalid settings; using defaults", e);
+        }
         for (Mode value : Mode.values())
             keys.put(value, new KeyMapping("key.g13companion.locator." + value.name().toLowerCase(Locale.ROOT),
                 KeyConflictContext.UNIVERSAL, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CATEGORY));
@@ -69,6 +82,17 @@ public final class ClientLocator {
         NeoForge.EVENT_BUS.addListener(this::renderWorld);
         NeoForge.EVENT_BUS.addListener(this::renderHud);
     }
+
+    LocatorSettings settings() { return settings; }
+
+    void applySettings(LocatorSettings pending) throws IOException {
+        pending.save(settingsPath);
+        settings = pending;
+        throughWallFailed = false;
+        clear(); // range/duration changes apply to the next search
+    }
+
+    public Screen settingsScreen(Screen parent) { return new LocatorSettingsScreen(parent, this); }
 
     private void registerKeys(RegisterKeyMappingsEvent event) {
         keys.values().forEach(event::register);
@@ -106,6 +130,7 @@ public final class ClientLocator {
     }
 
     private void start(Minecraft mc, Mode requested, ItemStack stack) {
+        if (requested == Mode.SETTINGS) { mc.setScreen(settingsScreen(mc.screen)); return; }
         if (requested == Mode.CLEAR) { clear(); message(mc, "Locator cleared."); return; }
         if (!ready(mc)) return;
         if (requested == Mode.BLOCK && !(stack.getItem() instanceof BlockItem)) {
@@ -118,18 +143,20 @@ public final class ClientLocator {
         mode = requested;
         world = mc.level;
         started = System.nanoTime();
+        radius = settings.radius();
+        lifetimeNanos = settings.lifetimeNanos();
         name = requested == Mode.ALL_DROPS ? "all dropped items" : stack.getHoverName().getString();
         if (requested == Mode.BLOCK) {
             targetBlock = ((BlockItem)stack.getItem()).getBlock();
             BlockPos pos = mc.player.blockPosition();
             cursor = new LocatorSearch.Cursor(new LocatorSearch.Cell(pos.getX(), pos.getY(), pos.getZ()),
-                RADIUS, world.getMinBuildHeight(), world.getMaxBuildHeight());
+                radius, world.getMinBuildHeight(), world.getMaxBuildHeight());
             blockMatches = new LocatorSearch.Nearest<>(LocatorSearch.MAX_MARKERS);
         } else {
             targetItem = requested == Mode.DROP ? stack.getItem() : null;
             scanDrops(mc);
         }
-        message(mc, "Locator: finding " + name + " within " + RADIUS + " blocks.");
+        message(mc, "Locator: finding " + name + " within " + radius + " blocks.");
     }
 
     private void clear() {
@@ -158,7 +185,7 @@ public final class ClientLocator {
         }
 
         if (world == null) return;
-        if (LocatorSearch.expired(started, System.nanoTime())) { clear(); return; }
+        if (LocatorSearch.expired(started, System.nanoTime(), lifetimeNanos)) { clear(); return; }
         if (mode == Mode.BLOCK) {
             if (cursor != null) {
                 cursor.advance(LocatorSearch.BLOCKS_PER_TICK, cell -> {
@@ -191,10 +218,10 @@ public final class ClientLocator {
     private void scanDrops(Minecraft mc) {
         Vec3 center = mc.player.position();
         var nearest = new LocatorSearch.Nearest<Mark>(LocatorSearch.MAX_MARKERS);
-        for (ItemEntity entity : world.getEntitiesOfClass(ItemEntity.class, new AABB(center, center).inflate(RADIUS))) {
+        for (ItemEntity entity : world.getEntitiesOfClass(ItemEntity.class, new AABB(center, center).inflate(radius))) {
             if (!validDrop(entity)) continue;
             double distance = entity.position().distanceToSqr(center);
-            if (distance <= RADIUS * RADIUS) nearest.add(new Mark(null, entity), distance);
+            if (distance <= radius * radius) nearest.add(new Mark(null, entity), distance);
         }
         found = nearest.seen();
         marks = nearest.values();
@@ -202,7 +229,7 @@ public final class ClientLocator {
 
     private boolean visibleSession(Minecraft mc) {
         return world != null && world == mc.level && ready(mc) && !mc.options.hideGui &&
-            !LocatorSearch.expired(started, System.nanoTime());
+            !LocatorSearch.expired(started, System.nanoTime(), lifetimeNanos);
     }
 
     private boolean valid(Mark mark) {
@@ -217,7 +244,14 @@ public final class ClientLocator {
         if (pose == null) return;
         Vec3 camera = event.getCamera().getPosition();
         var buffers = mc.renderBuffers().bufferSource();
-        var type = RenderType.lines();
+        RenderType type = RenderType.lines();
+        if (settings.throughWalls() && !throughWallFailed) {
+            try { type = LocatorRenderTypes.THROUGH_WALLS; }
+            catch (LinkageError | RuntimeException e) {
+                throughWallFailed = true;
+                LogUtils.getLogger().warn("G13Reborn locator: through-wall render type unavailable; using normal lines", e);
+            }
+        }
         var lines = buffers.getBuffer(type);
         float r = mode == Mode.BLOCK ? .12f : 1f;
         float g = mode == Mode.BLOCK ? .95f : .72f;
@@ -253,6 +287,7 @@ public final class ClientLocator {
         if (cursor != null) status += " | scanning " + cursor.percent() + "%";
         if (found > LocatorSearch.MAX_MARKERS) status += " (nearest " + LocatorSearch.MAX_MARKERS + ")";
         if (incomplete) status += " | loaded chunks only";
+        if (settings.throughWalls()) status += throughWallFailed ? " | normal fallback" : " | through-wall";
         graphics.drawString(mc.font, status, 6, 32, color, true);
         if (nearest != null) {
             Vec3 p = nearest.position();

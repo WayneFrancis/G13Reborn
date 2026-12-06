@@ -35,6 +35,32 @@ public final class LocatorSearchSmoke {
             ticks++;
         }
         check(ticks == 34, "bounded 32-block scan duration");
+        var largest = new LocatorSearch.Cursor(new LocatorSearch.Cell(0, 64, 0),
+            LocatorSettings.MAX_RADIUS, -64, 320);
+        int largeTicks = 0;
+        while (!largest.done()) {
+            check(largest.advance(LocatorSearch.BLOCKS_PER_TICK, ignored -> {}) <= LocatorSearch.BLOCKS_PER_TICK, "large budget");
+            largeTicks++;
+        }
+        check(largeTicks == 263 && largest.percent() == 100, "64-block bounded scan");
+        check(LocatorSettings.DEFAULT.radius() == 32 && LocatorSettings.DEFAULT.seconds() == 60 &&
+            !LocatorSettings.DEFAULT.throughWalls(), "safe defaults");
+        var configured = LocatorSettings.DEFAULT.nextRadius().nextRadius().nextDuration().toggleWalls();
+        check(configured.radius() == 64 && configured.seconds() == 120 && configured.throughWalls(), "settings cycle");
+        check(configured.nextRadius().radius() == 16 && configured.nextDuration().nextDuration().seconds() == 30, "wrap");
+        check(!LocatorSearch.expired(0, configured.lifetimeNanos()-1, configured.lifetimeNanos()) &&
+            LocatorSearch.expired(0, configured.lifetimeNanos(), configured.lifetimeNanos()), "configured expiry");
+        try {
+            var folder = java.nio.file.Files.createTempDirectory("locator-settings-test");
+            var file = folder.resolve("settings.properties");
+            try {
+                check(LocatorSettings.load(file).equals(LocatorSettings.DEFAULT), "missing defaults");
+                configured.save(file);
+                check(LocatorSettings.load(file).equals(configured), "persist round trip");
+                java.nio.file.Files.writeString(file, "radius=9999\nseconds=0\nthroughWalls=garbage\n");
+                check(LocatorSettings.load(file).equals(LocatorSettings.DEFAULT), "invalid settings bounded");
+            } finally { java.nio.file.Files.deleteIfExists(file); java.nio.file.Files.deleteIfExists(folder); }
+        } catch (java.io.IOException e) { throw new AssertionError(e); }
         System.out.println("Locator search smoke tests passed.");
     }
 }

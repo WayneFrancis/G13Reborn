@@ -33,9 +33,10 @@ public final class CompanionMod {
     private LocalActionServer joystickEditSession;
     private final String version;
     private final InventoryButtonTrial inventoryTrial = new InventoryButtonTrial();
+    private final ClientLocator locator;
 
     public CompanionMod(ModContainer container, IEventBus modBus) {
-        new ClientLocator(modBus);
+        locator = new ClientLocator(modBus);
         version = container.getModInfo().getVersion().toString();
         container.registerExtensionPoint(IConfigScreenFactory.class,
             (mc, parent) -> new PairingScreen(parent, this));
@@ -62,6 +63,7 @@ public final class CompanionMod {
     }
 
     InventoryButtonTrial inventoryTrial() { return inventoryTrial; }
+    ClientLocator locator() { return locator; }
 
     LocalActionServer server() { return server != null && server.running() ? server : null; }
 

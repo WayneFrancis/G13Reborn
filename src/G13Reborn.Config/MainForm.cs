@@ -94,9 +94,11 @@ public sealed class MainForm : Form
     private AssignmentReferenceWindow? _assignmentReference;
     private readonly MinecraftCompanionSession _minecraftSession = new();
     private readonly CheckBox _manageMinecraft = new() { Text = "Manage Minecraft activation", AutoSize = true };
-    private readonly Button _minecraftRefresh = new() { Text = "Refresh Minecraft", AutoSize = true };
-    private readonly Button _minecraftArm = new() { Text = "Arm saved bindings", AutoSize = true };
-    private readonly Button _minecraftDisarm = new() { Text = "Disarm", AutoSize = true };
+    private readonly Button _minecraftAdvanced = new() { Text = "Minecraft advanced...", AutoSize = true };
+    private readonly ContextMenuStrip _minecraftAdvancedMenu = new();
+    private readonly ToolStripMenuItem _minecraftRefresh = new("Refresh Minecraft status");
+    private readonly ToolStripMenuItem _minecraftArm = new("Manually arm saved bindings...");
+    private readonly ToolStripMenuItem _minecraftDisarm = new("Disarm...");
     private bool _minecraftAnalog;
     private string _stickForward = "W", _stickBackward = "S", _stickLeft = "A", _stickRight = "D";
     private readonly Label _minecraftState = new() { AutoSize = false, AutoEllipsis = true, Text = "Minecraft: not read" };
@@ -250,8 +252,16 @@ public sealed class MainForm : Form
         });
         root.Controls.Add(layersBar, 0, 4);
         var minecraftBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        minecraftBar.Controls.AddRange(new Control[] { _manageMinecraft, _minecraftRefresh, _minecraftArm, _minecraftDisarm });
+        minecraftBar.Controls.AddRange(new Control[] { _manageMinecraft, _minecraftAdvanced });
         root.Controls.Add(minecraftBar, 0, 5);
+        _minecraftAdvancedMenu.Items.AddRange(new ToolStripItem[]
+        {
+            _minecraftRefresh, new ToolStripSeparator(), _minecraftArm, _minecraftDisarm
+        });
+        _minecraftAdvancedMenu.Opening += (_, _) => UpdateMinecraftControls();
+        _minecraftAdvanced.Click += (_, _) =>
+            _minecraftAdvancedMenu.Show(_minecraftAdvanced, new Point(0, _minecraftAdvanced.Height));
+        Disposed += (_, _) => _minecraftAdvancedMenu.Dispose();
         _minecraftRefresh.Click += async (_, _) => await RefreshMinecraftAsync();
         _minecraftArm.Click += async (_, _) => await ActivateMinecraftAsync(true);
         _minecraftDisarm.Click += async (_, _) => await ActivateMinecraftAsync(false);
@@ -794,7 +804,7 @@ public sealed class MainForm : Form
         cell.Value = MinecraftCompanionView.SavedJoystickLabel(_minecraftSession.Snapshot,
             selector ? "" : row.Cells["Kind"].Value?.ToString() ?? "",
             row.Cells["Parameter"].Value?.ToString() ?? "");
-        cell.ToolTipText = "Last read Minecraft saved vJoy assignment; not proof of active input. Refresh Minecraft to update.";
+        cell.ToolTipText = "Last read Minecraft saved vJoy assignment; not proof of active input. Minecraft advanced > Refresh Minecraft status to update.";
         cell.ReadOnly = true;
     }
 
@@ -831,7 +841,7 @@ public sealed class MainForm : Form
                 device == null ? "Unique vJoy snapshot: unavailable" :
                     $"vJoy saved assignments={device.File?.Assignments.Count}; Active revision present={device.ActiveRevision.Length != 0}; Active matches saved={device.ActiveRevision.Length != 0 && device.ActiveRevision == device.Revision}",
                 $"Managed worker: busy={_managedBusy}; blocked={_managedBlocked}; may be active={_managedMayBeActive}; explicit stop={_managedExplicitlyStopped}; target cached={_managedDevice != null}",
-                $"Arm button enabled={_minecraftArm.Enabled}; {_minecraftDisarm.Text} enabled={_minecraftDisarm.Enabled}",
+                $"Advanced manual arm enabled={_minecraftArm.Enabled}; {_minecraftDisarm.Text} enabled={_minecraftDisarm.Enabled}; Refresh enabled={_minecraftRefresh.Enabled}",
                 "Last read failure: " + (_lastReadFailure.Length == 0 ? "(none recorded)" : _lastReadFailure),
                 "Managed detail: " + _managedStatus,
                 "Companion trial status: " + (snapshot?.JoystickTrialStatus ?? "(unknown)"),
@@ -869,7 +879,7 @@ public sealed class MainForm : Form
     private async Task ReadIdleMinecraftStatusAsync()
     {
         if (!MinecraftPaired || _statusReadBusy || _minecraftBusy || _managedBusy || _companionDialogOpen ||
-            IsDisposed || DateTime.UtcNow < _nextStatusRead || Form.ActiveForm != this ||
+            _minecraftAdvancedMenu.Visible || IsDisposed || DateTime.UtcNow < _nextStatusRead || Form.ActiveForm != this ||
             !ForegroundExecutable.Capture().IsOwnProcess)
             return;
         _nextStatusRead = DateTime.UtcNow.AddSeconds(4);
@@ -908,18 +918,14 @@ public sealed class MainForm : Form
     private void UpdateMinecraftControls()
     {
         bool ready = !_minecraftBusy && !_statusReadBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
-        var snapshot = _minecraftSession.Snapshot;
-        var device = MinecraftCompanionView.UniqueVJoy(snapshot);
-        _minecraftRefresh.Enabled = ready && !_managedBusy;
+        var controls = MinecraftCompanionView.AdvancedControls(_minecraftSession.Snapshot, ready && !_managedBusy,
+            _managedDevice != null);
+        _minecraftRefresh.Enabled = controls.CanRefresh;
         _pairingButton.Enabled = !_statusReadBusy && !_minecraftBusy && !_managedBusy && !_startingForwarding && !_stoppingForwarding;
         _minecraftAction.Enabled = !_minecraftBusy && !_managedBusy && !_statusReadBusy && !_running && !_startingForwarding && !_stoppingForwarding;
-        bool managed = _managedDevice != null || snapshot?.ManagedAllowed == true || snapshot?.ManagedArmed == true;
-        _minecraftArm.Enabled = ready && !_managedBusy && !managed && snapshot?.JoystickActivation == true &&
-            !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0;
-        _minecraftDisarm.Text = snapshot is { ManagedAllowed: true, JoystickTrialArmed: false, ManagedArmed: false }
-            ? "Revoke managed permission" : "Disarm";
-        _minecraftDisarm.Enabled = ready && !_managedBusy && (managed ||
-            (snapshot?.JoystickActivation == true && snapshot.JoystickTrialArmed));
+        _minecraftArm.Enabled = controls.CanArm;
+        _minecraftDisarm.Text = controls.DisarmText;
+        _minecraftDisarm.Enabled = controls.CanDisarm;
     }
 
     private async Task RefreshMinecraftAsync()
@@ -1128,7 +1134,7 @@ public sealed class MainForm : Form
                 {
                     _managedBlocked = true;
                     _managedStatus = snapshot.ManagedActivation ?
-                        "Managed input: allow profile-managed input in Minecraft, then Refresh." :
+                        "Managed input: allow profile-managed input in Minecraft, then refresh status." :
                         "Managed input requires companion 0.22.0.";
                     return;
                 }
@@ -2301,7 +2307,7 @@ public sealed class MainForm : Form
             if (active != null && snapshot?.AnalogArmOption == true && snapshot.JoystickTrialArmed &&
                 snapshot.AnalogMovementEnabled != (active.ThumbstickMode == ThumbstickOutputMode.Analog &&
                     active.MinecraftAnalogMovement))
-                warnings.Add("Minecraft analog arm differs from active profile (last read). Refresh, then disarm/re-arm if needed.");
+                warnings.Add("Minecraft analog arm differs from active profile (last read). Use Minecraft advanced to refresh and disarm/re-arm if needed.");
             _outputWarning.Text = string.Join(Environment.NewLine, warnings);
             _outputWarning.Visible = warnings.Count > 0;
         }

@@ -2574,6 +2574,30 @@ Check(MinecraftCompanionView.SavedJoystickLabel(labelSnapshot, "VJoyButton", "1"
         "VJoyButton", "1") == "vJoy unavailable",
     "Mapping labels reflect unique saved vJoy plan without guessing on unavailable devices");
 
+// Moving manual activation to the advanced menu must not alter authorization gates.
+var advancedFixture = labelSnapshot with { JoystickActivation = true };
+var advancedManual = MinecraftCompanionView.AdvancedControls(advancedFixture, true, false);
+Check(advancedManual.CanRefresh && advancedManual.CanArm && !advancedManual.CanDisarm,
+    "Advanced menu preserves explicit manual arm with saved plan");
+var advancedPermission = MinecraftCompanionView.AdvancedControls(advancedFixture with { ManagedAllowed = true }, true, false);
+Check(advancedPermission.CanRefresh && !advancedPermission.CanArm && advancedPermission.CanDisarm &&
+    advancedPermission.DisarmText.StartsWith("Revoke managed permission"),
+    "Managed grant blocks manual arm but can be revoked without an active plan");
+var advancedArmed = MinecraftCompanionView.AdvancedControls(advancedFixture with
+    { JoystickTrialArmed = true, ManagedArmed = true, ManagedAllowed = true }, true, false);
+Check(!advancedArmed.CanArm && advancedArmed.CanDisarm && advancedArmed.DisarmText == "Disarm...",
+    "Suspended managed bindings retain explicit disarm access");
+var advancedLegacy = MinecraftCompanionView.AdvancedControls(advancedFixture with { JoystickTrialArmed = true }, true, false);
+Check(!advancedLegacy.CanArm && advancedLegacy.CanDisarm, "Legacy manual arm can be disarmed");
+var advancedBusy = MinecraftCompanionView.AdvancedControls(advancedFixture with { ManagedAllowed = true }, false, false);
+Check(!advancedBusy.CanRefresh && !advancedBusy.CanArm && !advancedBusy.CanDisarm,
+    "Busy or unpaired advanced commands stay disabled");
+var advancedUnknown = MinecraftCompanionView.AdvancedControls(null, true, true);
+Check(advancedUnknown.CanRefresh && !advancedUnknown.CanArm && advancedUnknown.CanDisarm,
+    "Cached managed target preserves disarm access when snapshot unknown");
+Check(!MinecraftCompanionView.AdvancedControls(advancedFixture with { JoystickDevices = null }, true, false).CanArm,
+    "Advanced manual arm needs unique saved vJoy plan");
+
 // Other profiles/layers are mutually exclusive routes, not hard reservations.
 var crossProfileRoutes = new HashSet<int>(Enumerable.Range(1, 25));
 var sharedPreferred = MinecraftPhysicalAssignment.Plan(physicalFile, new("key.jump", JoystickInputMode.Hold),

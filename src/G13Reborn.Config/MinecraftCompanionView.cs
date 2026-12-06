@@ -6,6 +6,22 @@ internal static class MinecraftCompanionView
     internal enum StatusTone { Inactive, Active, Warning }
     internal sealed record ActivationStatus(string Text, StatusTone Tone);
 
+    internal sealed record AdvancedControlState(bool CanRefresh, bool CanArm, bool CanDisarm, string DisarmText);
+
+    // Preserve the existing authorization/operation gating when moving manual
+    // commands from the workspace bar into the advanced menu.
+    internal static AdvancedControlState AdvancedControls(CompanionSnapshot? snapshot, bool ready, bool managedTargetCached)
+    {
+        bool managed = managedTargetCached || snapshot?.ManagedAllowed == true || snapshot?.ManagedArmed == true;
+        var device = UniqueVJoy(snapshot);
+        return new(ready,
+            ready && !managed && snapshot?.JoystickActivation == true &&
+                !snapshot.JoystickTrialArmed && device?.File?.Assignments.Count > 0,
+            ready && (managed || (snapshot?.JoystickActivation == true && snapshot.JoystickTrialArmed)),
+            snapshot is { ManagedAllowed: true, JoystickTrialArmed: false, ManagedArmed: false }
+                ? "Revoke managed permission..." : "Disarm...");
+    }
+
     // A verified manual arm must never be overridden by old managed messages.
     // A lease acknowledgment is not evidence that gameplay is currently eligible.
     internal static ActivationStatus DescribeActivation(CompanionSnapshot? snapshot,

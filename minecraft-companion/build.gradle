@@ -4,7 +4,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 group = 'io.github.waynefrancis'
-version = '0.22.0'
+version = '0.23.0'
 base { archivesName = 'g13reborn-minecraft-companion' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 neoForge {
@@ -24,4 +24,9 @@ tasks.register('protocolSmoke', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'io.github.waynefrancis.g13companion.LocalActionServerSmoke'
 }
-tasks.named('check') { dependsOn tasks.named('protocolSmoke') }
+tasks.register('locatorSmoke', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.waynefrancis.g13companion.locator.LocatorSearchSmoke'
+}
+tasks.named('check') { dependsOn tasks.named('protocolSmoke'), tasks.named('locatorSmoke') }

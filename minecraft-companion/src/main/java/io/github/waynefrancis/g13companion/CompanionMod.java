@@ -8,6 +8,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
+import io.github.waynefrancis.g13companion.locator.ClientLocator;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
@@ -32,7 +34,8 @@ public final class CompanionMod {
     private final String version;
     private final InventoryButtonTrial inventoryTrial = new InventoryButtonTrial();
 
-    public CompanionMod(ModContainer container) {
+    public CompanionMod(ModContainer container, IEventBus modBus) {
+        new ClientLocator(modBus);
         version = container.getModInfo().getVersion().toString();
         container.registerExtensionPoint(IConfigScreenFactory.class,
             (mc, parent) -> new PairingScreen(parent, this));

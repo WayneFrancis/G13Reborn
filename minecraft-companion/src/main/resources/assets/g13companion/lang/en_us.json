@@ -1,0 +1,7 @@
+{
+  "key.categories.g13companion.locator": "G13Reborn Locator",
+  "key.g13companion.locator.block": "Find placed block",
+  "key.g13companion.locator.drop": "Find matching dropped item",
+  "key.g13companion.locator.all_drops": "Find all dropped items",
+  "key.g13companion.locator.clear": "Clear locator search"
+}

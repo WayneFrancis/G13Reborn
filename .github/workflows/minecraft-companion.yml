@@ -40,10 +40,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.2.1'
-      - name: Build against NeoForge 21.1.266
+      - name: Build against NeoForge 21.1.268
         run: gradle --no-daemon build
       - uses: actions/upload-artifact@v4
         with:
           name: g13reborn-minecraft-companion-1.21.1
-          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.26.0.jar
+          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.26.1.jar
           if-no-files-found: error

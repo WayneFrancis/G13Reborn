@@ -102,3 +102,7 @@ At main menu open companion config, start pairing and click Enable live joystick
 ## 0.18.0 multiplayer and desktop arm/disarm
 
 Enable live joystick edits once at disconnected config screen. Use Multiple assignments Save + arm before entering a world, or G13Reborn Joystick assignments > Arm saved bindings while alt-tabbed from a loaded world. Server/LAN support is client-side normal action mapping; observe server rules. Save replaces active plan as before. Disarm retains saved settings. Disconnect or world/connection change disarms; rearm from desktop. No auto arm; legacy single-action trials remain private-only. Keyboard edit restriction unchanged.
+
+### NeoForge patch updates (0.26.1)
+
+The companion now builds against NeoForge 21.1.268 and declares runtime compatibility `[21.1.266,21.2)` with Minecraft exactly 1.21.1. This avoids rejecting later 21.1 patch releases merely because their version differs; compatibility with every patch is not guaranteed. Replace the previous companion JAR rather than installing both. No desktop or protocol changes.

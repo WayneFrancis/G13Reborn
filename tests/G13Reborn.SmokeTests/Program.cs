@@ -2731,3 +2731,13 @@ try {
     Check(restoredDrops.Accept(newStream) && restoredDrops.Rows.Count==1,"New consent stream starts new cursor");
     Check(restoredDrops.Fresh(11000) && !restoredDrops.Fresh(14000),"Stale position suppressed");
 } finally { File.Delete(dropFile); }
+
+// Background polls must not affect pairing-button eligibility. Actual
+// operations and a reserved/open dialog remain mutually exclusive.
+Check(MinecraftCompanionView.CanOpenPairing(false, false, false, false),
+    "Pairing available during background polling");
+Check(!MinecraftCompanionView.CanOpenPairing(true, false, false, false) &&
+    !MinecraftCompanionView.CanOpenPairing(false, true, false, false) &&
+    !MinecraftCompanionView.CanOpenPairing(false, false, true, false) &&
+    !MinecraftCompanionView.CanOpenPairing(false, false, false, true),
+    "Pairing blocked for dialog reservation, explicit edit, forwarding transition or hardware operation");

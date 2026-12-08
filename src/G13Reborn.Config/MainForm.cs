@@ -475,22 +475,7 @@ public sealed class MainForm : Form
         var conflicts = new Button { Text = "Assignment conflicts...", Width = 174, Height = 30 };
         conflicts.Click += (_, _) => ShowAssignmentConflicts();
         sidebar.Controls.Add(conflicts);
-        _pairingButton.Click += (_, _) =>
-        {
-            if (_minecraftBusy || _managedBusy || _statusReadBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true) return;
-            _companionDialogOpen = true;
-            try
-            {
-                using var dialog = new MinecraftCompanionDialog(_minecraftSession);
-                dialog.ShowDialog(this);
-            }
-            finally { _companionDialogOpen = false; }
-            ResetManagedAttempt();
-            _managedStatus = "";
-            _lastReadFailure = "";
-            _nextStatusRead = DateTime.MinValue;
-            RenderMinecraftState();
-        };
+        _pairingButton.Click += async (_, _) => await OpenMinecraftPairingAsync();
         sidebar.Controls.Add(_pairingButton);
         sidebar.Controls.Add(new Label { Text = "MINECRAFT", AutoSize = true,
             ForeColor = SystemColors.GrayText, Margin = new Padding(3, 16, 3, 3) });
@@ -971,14 +956,67 @@ public sealed class MainForm : Form
         }
     }
 
+    private bool CanOpenMinecraftPairing() => MinecraftCompanionView.CanOpenPairing(
+        _companionDialogOpen, _minecraftBusy, _startingForwarding || _stoppingForwarding,
+        _k8850Workspace?.IsBusy == true);
+
+    private async Task OpenMinecraftPairingAsync()
+    {
+        if (IsDisposed || Disposing || !CanOpenMinecraftPairing()) return;
+
+        // Reserve the dialog before yielding: all three periodic readers
+        // check this flag, so existing requests can drain without new ones.
+        _companionDialogOpen = true;
+        _pairingButton.Text = "Opening pairing...";
+        UpdateMinecraftControls();
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            while (_statusReadBusy || _managedBusy || _dropsBusy)
+            {
+                if (IsDisposed || Disposing) return;
+                if (elapsed.Elapsed >= TimeSpan.FromSeconds(12))
+                {
+                    _status.Text = "Minecraft pairing: existing request did not finish. Try again.";
+                    return;
+                }
+                await Task.Delay(50);
+            }
+            if (IsDisposed || Disposing) return;
+            if (_minecraftBusy || _startingForwarding || _stoppingForwarding || _k8850Workspace?.IsBusy == true)
+                return;
+            using var dialog = new MinecraftCompanionDialog(_minecraftSession);
+            dialog.ShowDialog(this);
+            if (IsDisposed || Disposing) return;
+            ResetManagedAttempt();
+            _managedStatus = "";
+            _lastReadFailure = "";
+            _nextStatusRead = DateTime.MinValue;
+        }
+        catch (Exception e)
+        {
+            if (!IsDisposed && !Disposing)
+                _status.Text = "Minecraft pairing: " + MinecraftCompanionClient.SafeDiagnostic(e.Message);
+        }
+        finally
+        {
+            _companionDialogOpen = false;
+            if (!IsDisposed && !Disposing)
+            {
+                _pairingButton.Text = "Minecraft pairing...";
+                RenderMinecraftState();
+            }
+        }
+    }
+
     private void UpdateMinecraftControls()
     {
-        bool ready = !_minecraftBusy && !_statusReadBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
+        bool ready = !_companionDialogOpen && !_minecraftBusy && !_statusReadBusy && !_startingForwarding && !_stoppingForwarding && MinecraftPaired;
         var controls = MinecraftCompanionView.AdvancedControls(_minecraftSession.Snapshot, ready && !_managedBusy,
             _managedDevice != null);
         _minecraftRefresh.Enabled = controls.CanRefresh;
-        _pairingButton.Enabled = !_statusReadBusy && !_minecraftBusy && !_managedBusy && !_startingForwarding && !_stoppingForwarding;
-        _minecraftAction.Enabled = !_minecraftBusy && !_managedBusy && !_statusReadBusy && !_running && !_startingForwarding && !_stoppingForwarding;
+        _pairingButton.Enabled = CanOpenMinecraftPairing();
+        _minecraftAction.Enabled = !_companionDialogOpen && !_minecraftBusy && !_managedBusy && !_statusReadBusy && !_running && !_startingForwarding && !_stoppingForwarding;
         _minecraftArm.Enabled = controls.CanArm;
         _minecraftDisarm.Text = controls.DisarmText;
         _minecraftDisarm.Enabled = controls.CanDisarm;

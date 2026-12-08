@@ -8,6 +8,12 @@ internal static class MinecraftCompanionView
 
     internal sealed record AdvancedControlState(bool CanRefresh, bool CanArm, bool CanDisarm, string DisarmText);
 
+    // Periodic reads, renewals and telemetry are intentionally not part of
+    // button eligibility. The caller reserves the dialog and drains them.
+    internal static bool CanOpenPairing(bool dialogReserved, bool explicitOperation,
+        bool forwardingTransition, bool hardwareBusy) =>
+        !dialogReserved && !explicitOperation && !forwardingTransition && !hardwareBusy;
+
     // Preserve the existing authorization/operation gating when moving manual
     // commands from the workspace bar into the advanced menu.
     internal static AdvancedControlState AdvancedControls(CompanionSnapshot? snapshot, bool ready, bool managedTargetCached)

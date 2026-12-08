@@ -86,6 +86,30 @@ public final class LocatorSearchSmoke {
             LocatorSearch.compass(5,-10).equals("NE") &&
             LocatorSearch.compass(-4,-10).equals("N") &&
             LocatorSearch.compass(-5,-10).equals("NW"), "octant boundaries");
+        var storage = new StorageIndex();
+        var left = new LocatorSearch.Cell(1,64,2);
+        var right = new LocatorSearch.Cell(2,64,2);
+        var doubleChest = new StorageIndex.Location(left,right,"minecraft:chest","double:north");
+        check(doubleChest.equals(new StorageIndex.Location(right,left,"minecraft:chest","double:north")),
+            "Double chest identity independent of clicked half");
+        storage.observe(doubleChest,Map.of("minecraft:stone",128L),100);
+        storage.observe(doubleChest,Map.of("minecraft:stone",64L),200);
+        check(storage.size()==1 && storage.get(doubleChest).count("minecraft:stone")==64 &&
+            storage.get(doubleChest).observed()==200,"Reopen replaces snapshot");
+        storage.observe(doubleChest,Map.of(),300);
+        check(storage.get(doubleChest).count("minecraft:stone")==0,"Removed item no longer matches");
+        var single = new StorageIndex.Location(left,null,"minecraft:chest","chest:north");
+        storage.observe(single,Map.of("minecraft:stone",1L),400);
+        check(storage.size()==1 && storage.get(doubleChest)==null,"Changed layout invalidates overlapping record");
+        storage.clear();
+        for (int i=0;i<=StorageIndex.CAPACITY;i++)
+            storage.observe(new StorageIndex.Location(new LocatorSearch.Cell(i,64,0),null,"minecraft:barrel","barrel"),
+                Map.of(),i);
+        check(storage.size()==StorageIndex.CAPACITY &&
+            storage.get(new StorageIndex.Location(new LocatorSearch.Cell(0,64,0),null,"minecraft:barrel","barrel"))==null,
+            "Storage cache bounded, oldest evicted");
+        storage.clear();
+        check(storage.size()==0,"World/explicit clear");
         System.out.println("Locator search smoke tests passed.");
     }
 }

@@ -7,7 +7,9 @@
     "KeyMappingHeldMixin",
     "ToggleKeyMappingHeldMixin",
     "LocalPlayerDropMixin",
-    "InventoryDropMixin"
+    "InventoryDropMixin",
+    "StorageInteractionMixin",
+    "StorageMenuMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -4,5 +4,7 @@
   "key.g13companion.locator.drop": "Find matching dropped item",
   "key.g13companion.locator.all_drops": "Find all dropped items",
   "key.g13companion.locator.clear": "Clear locator search",
-  "key.g13companion.locator.settings": "Open locator settings"
+  "key.g13companion.locator.settings": "Open locator settings",
+  "key.g13companion.locator.storage": "Find item in observed storage",
+  "key.g13companion.locator.clear_storage": "Clear observed storage history"
 }

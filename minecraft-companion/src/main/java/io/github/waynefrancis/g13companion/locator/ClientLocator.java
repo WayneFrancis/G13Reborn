@@ -39,10 +39,17 @@ import java.util.*;
  * Never requests chunks, inventory data, packets, or changes block/entity state.
  */
 public final class ClientLocator {
-    private enum Mode { BLOCK, DROP, ALL_DROPS, CLEAR, SETTINGS }
-    private record Mark(BlockPos block, ItemEntity entity) {
+    private enum Mode { BLOCK, DROP, ALL_DROPS, CLEAR, SETTINGS, STORAGE, CLEAR_STORAGE }
+    private record Mark(BlockPos block, ItemEntity entity, StorageIndex.Location storage) {
+        Mark(BlockPos block, ItemEntity entity) { this(block,entity,null); }
         Vec3 position() { return block != null ? Vec3.atCenterOf(block) : entity.position(); }
-        AABB box() { return block != null ? new AABB(block).inflate(.006) : entity.getBoundingBox().inflate(.18); }
+        AABB box() {
+            if (block == null) return entity.getBoundingBox().inflate(.18);
+            AABB box = new AABB(block);
+            if (storage != null && storage.second() != null)
+                box = new AABB(ClientStorage.pos(storage.first())).minmax(new AABB(ClientStorage.pos(storage.second())));
+            return box.inflate(.006);
+        }
     }
 
     private static final String CATEGORY = "key.categories.g13companion.locator";
@@ -53,6 +60,7 @@ public final class ClientLocator {
     private Mode mode;
     private Block targetBlock;
     private Item targetItem;
+    private String storageItem;
     private String name = "";
     private long started;
     private LocatorSearch.Cursor cursor;
@@ -110,7 +118,7 @@ public final class ClientLocator {
             // targeted searches use the visible JEI ingredient first, then
             // actual inventory slots. No fallback to main hand in a GUI.
             Mode requested = entry.getKey();
-            ItemStack stack = requested == Mode.BLOCK || requested == Mode.DROP
+            ItemStack stack = requested == Mode.BLOCK || requested == Mode.DROP || requested == Mode.STORAGE
                 ? LocatorHover.select(() -> {
                     var slot = container.getSlotUnderMouse();
                     return slot == null ? ItemStack.EMPTY : slot.getItem();
@@ -132,6 +140,16 @@ public final class ClientLocator {
         if (requested == Mode.SETTINGS) { mc.setScreen(settingsScreen(mc.screen)); return; }
         if (requested == Mode.CLEAR) { clear(); message(mc, "Locator cleared."); return; }
         if (!ready(mc)) return;
+        if (requested == Mode.CLEAR_STORAGE) {
+            ClientStorage.clear();
+            if (mode == Mode.STORAGE) clear();
+            message(mc,"Locator: observed storage history cleared.");
+            return;
+        }
+        if (requested == Mode.STORAGE && stack.isEmpty()) {
+            message(mc,"Locator: hover over an item in inventory or JEI, or hold one.");
+            return;
+        }
         if (requested == Mode.BLOCK && !(stack.getItem() instanceof BlockItem)) {
             message(mc, "Locator: hover over a block item in inventory or JEI, or hold one."); return;
         }
@@ -151,15 +169,19 @@ public final class ClientLocator {
             cursor = new LocatorSearch.Cursor(new LocatorSearch.Cell(pos.getX(), pos.getY(), pos.getZ()),
                 radius, world.getMinBuildHeight(), world.getMaxBuildHeight());
             blockMatches = new LocatorSearch.Nearest<>(LocatorSearch.MAX_MARKERS);
+        } else if (requested == Mode.STORAGE) {
+            storageItem = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            scanStorage(mc);
         } else {
             targetItem = requested == Mode.DROP ? stack.getItem() : null;
             scanDrops(mc);
         }
-        message(mc, "Locator: finding " + name + " within " + radius + " blocks.");
+        message(mc, "Locator: finding " + name + " within " + radius + " blocks." +
+            (requested == Mode.STORAGE ? " Observed containers only." : ""));
     }
 
     private void clear() {
-        world = null; mode = null; targetBlock = null; targetItem = null; name = "";
+        world = null; mode = null; targetBlock = null; targetItem = null; storageItem = null; name = "";
         cursor = null; blockMatches = null; marks = List.of(); found = 0;
         dropRefresh = 0; incomplete = false;
         wireframe = null;
@@ -171,6 +193,7 @@ public final class ClientLocator {
 
     private void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        ClientStorage.tick(mc);
         if (lastScreen != mc.screen) { heldScreenKeys.clear(); lastScreen = mc.screen; }
         heldScreenKeys.removeIf(k -> k >= 0 && !InputConstants.isKeyDown(mc.getWindow().getWindow(), k));
         if (!ready(mc) || (world != null && world != mc.level)) clear();
@@ -202,8 +225,28 @@ public final class ClientLocator {
             marks = marks.stream().filter(mark -> validBlock(mark.block())).toList();
         } else if (++dropRefresh >= 5) {
             dropRefresh = 0;
-            scanDrops(mc);
+            if (mode == Mode.STORAGE) scanStorage(mc);
+            else scanDrops(mc);
         }
+    }
+
+    private void scanStorage(Minecraft mc) {
+        Vec3 player = mc.player.position();
+        var nearest = new LocatorSearch.Nearest<Mark>(LocatorSearch.MAX_MARKERS);
+        for (var e : ClientStorage.entries()) {
+            var l = e.location();
+            if (e.count(storageItem) <= 0 || !ClientStorage.valid(l)) continue;
+            BlockPos first = ClientStorage.pos(l.first());
+            double distance = Vec3.atCenterOf(first).distanceToSqr(player);
+            if (l.second() != null) {
+                BlockPos other = ClientStorage.pos(l.second());
+                double otherDistance = Vec3.atCenterOf(other).distanceToSqr(player);
+                // One logical marker and one combined outline for a double chest.
+                if (otherDistance < distance) { first = other; distance = otherDistance; }
+            }
+            if (distance <= radius*radius) nearest.add(new Mark(first,null,l),distance);
+        }
+        found = nearest.seen(); marks = nearest.values();
     }
 
     private boolean validBlock(BlockPos pos) {
@@ -233,6 +276,10 @@ public final class ClientLocator {
     }
 
     private boolean valid(Mark mark) {
+        if (mark.storage() != null) {
+            var e = ClientStorage.get(mark.storage());
+            return e != null && e.count(storageItem) > 0 && ClientStorage.valid(mark.storage());
+        }
         return mark.block() != null ? validBlock(mark.block()) : validDrop(mark.entity());
     }
 
@@ -256,9 +303,9 @@ public final class ClientLocator {
         if (pose == null) return;
         var buffers = mc.renderBuffers().bufferSource();
         var lines = buffers.getBuffer(type);
-        float r = mode == Mode.BLOCK ? .12f : 1f;
-        float g = mode == Mode.BLOCK ? .95f : .72f;
-        float b = mode == Mode.BLOCK ? 1f : .12f;
+        float r = mode == Mode.BLOCK ? .12f : mode == Mode.STORAGE ? .36f : 1f;
+        float g = mode == Mode.BLOCK ? .95f : mode == Mode.STORAGE ? 1f : .72f;
+        float b = mode == Mode.BLOCK ? 1f : mode == Mode.STORAGE ? .35f : .12f;
         pose.pushPose();
         try {
             pose.translate(-camera.x, -camera.y, -camera.z);
@@ -285,7 +332,7 @@ public final class ClientLocator {
         List<Mark> valid = marks.stream().filter(this::valid).toList();
         Vec3 player = mc.player.position();
         Mark nearest = valid.stream().min(Comparator.comparingDouble(m -> m.position().distanceToSqr(player))).orElse(null);
-        int color = mode == Mode.BLOCK ? 0xFF55FFFF : 0xFFFFC455;
+        int color = mode == Mode.BLOCK ? 0xFF55FFFF : mode == Mode.STORAGE ? 0xFF66FF66 : 0xFFFFC455;
         if (settings.throughWalls() && wireframe != null) {
             for (Mark mark : valid) {
                 wireframe.box(graphics, mark.box(), color);
@@ -296,6 +343,7 @@ public final class ClientLocator {
             }
         }
         String status = "Locator: " + name + " | " + valid.size() + " markers";
+        if (mode == Mode.STORAGE) status += " | observed cache: " + ClientStorage.size() + " | not live";
         if (cursor != null) status += " | scanning " + cursor.percent() + "%";
         if (found > LocatorSearch.MAX_MARKERS) status += " (nearest " + LocatorSearch.MAX_MARKERS + ")";
         if (incomplete) status += " | loaded chunks only";
@@ -307,6 +355,11 @@ public final class ClientLocator {
             double distance = p.distanceTo(player);
             String item = nearest.entity() == null ? "" :
                 nearest.entity().getItem().getHoverName().getString() + " x" + nearest.entity().getItem().getCount() + " | ";
+            if (nearest.storage() != null) {
+                var e = ClientStorage.get(nearest.storage());
+                if (e != null) item = "Last seen x" + e.count(storageItem) + " (" +
+                    Math.max(0,(System.currentTimeMillis()-e.observed())/1000) + "s ago) | ";
+            }
             String bearing = LocatorSearch.compass(p.x-player.x, p.z-player.z);
             String detail = String.format(Locale.ROOT, "%s%.1fm %s | X %d Y %d Z %d | %+.0f vertical",
                 item, distance, bearing, (int)Math.floor(p.x), (int)Math.floor(p.y), (int)Math.floor(p.z), p.y-player.y);

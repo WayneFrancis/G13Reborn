@@ -18,6 +18,9 @@ final class StorageIndex {
                 }
             }
         }
+        boolean contains(LocatorSearch.Cell cell) {
+            return first.equals(cell) || cell.equals(second);
+        }
         boolean overlaps(Location other) {
             return first.equals(other.first) || first.equals(other.second) ||
                 (second != null && (second.equals(other.first) || second.equals(other.second)));
@@ -25,6 +28,14 @@ final class StorageIndex {
     }
     record Entry(Location location, Map<String,Long> counts, long observed) {
         long count(String item) { return counts.getOrDefault(item, 0L); }
+    }
+    /** Sophisticated Core keeps storage then 36 player slots in slots,
+     * and upgrade/settings slots in a separate list included in total.
+     * received=-1 means revalidation of a previously initialized menu.
+     */
+    static boolean validSophisticatedLayout(int count, int inventorySlots, int total, int received) {
+        return count > 0 && count <= 1024 && inventorySlots == count + 36 &&
+            total >= inventorySlots && total <= 4096 && (received == -1 || received == total);
     }
     private final LinkedHashMap<Location, Entry> entries = new LinkedHashMap<>();
 

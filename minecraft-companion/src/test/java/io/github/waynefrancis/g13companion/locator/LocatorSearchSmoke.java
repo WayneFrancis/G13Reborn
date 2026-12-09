@@ -110,6 +110,18 @@ public final class LocatorSearchSmoke {
             "Storage cache bounded, oldest evicted");
         storage.clear();
         check(storage.size()==0,"World/explicit clear");
+        check(doubleChest.contains(left) && doubleChest.contains(right) &&
+            !doubleChest.contains(new LocatorSearch.Cell(3,64,2)), "Menu position must match either chest half");
+        check(StorageIndex.validSophisticatedLayout(180,216,228,228) &&
+            StorageIndex.validSophisticatedLayout(180,216,228,-1), "Variable storage size and separated upgrade slots");
+        check(!StorageIndex.validSophisticatedLayout(180,215,228,228) &&
+            !StorageIndex.validSophisticatedLayout(180,216,228,216) &&
+            !StorageIndex.validSophisticatedLayout(180,216,215,-1) &&
+            !StorageIndex.validSophisticatedLayout(1025,1061,1061,1061) &&
+            !StorageIndex.validSophisticatedLayout(0,36,36,36), "Reject incomplete or unknown menu layouts");
+        var upgraded = new StorageIndex.Location(left,null,"sophisticatedstorage:diamond_chest","sophisticated:chest:north");
+        storage.observe(upgraded,Map.of("minecraft:stone",2L*Integer.MAX_VALUE),500);
+        check(storage.get(upgraded).count("minecraft:stone")==4294967294L, "Large upgraded-stack totals remain long");
         System.out.println("Locator search smoke tests passed.");
     }
 }

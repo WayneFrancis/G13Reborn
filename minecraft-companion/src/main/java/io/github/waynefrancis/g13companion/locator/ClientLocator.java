@@ -171,6 +171,7 @@ public final class ClientLocator {
             blockMatches = new LocatorSearch.Nearest<>(LocatorSearch.MAX_MARKERS);
         } else if (requested == Mode.STORAGE) {
             storageItem = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            ClientStorage.scanDrawers(mc,radius);
             scanStorage(mc);
         } else {
             targetItem = requested == Mode.DROP ? stack.getItem() : null;
@@ -181,6 +182,7 @@ public final class ClientLocator {
     }
 
     private void clear() {
+        ClientStorage.endDrawerScan();
         world = null; mode = null; targetBlock = null; targetItem = null; storageItem = null; name = "";
         cursor = null; blockMatches = null; marks = List.of(); found = 0;
         dropRefresh = 0; incomplete = false;
@@ -209,6 +211,7 @@ public final class ClientLocator {
 
         if (world == null) return;
         if (LocatorSearch.expired(started, System.nanoTime(), lifetimeNanos)) { clear(); return; }
+        if (mode == Mode.STORAGE) ClientStorage.scanDrawers(mc,radius);
         if (mode == Mode.BLOCK) {
             if (cursor != null) {
                 cursor.advance(LocatorSearch.BLOCKS_PER_TICK, cell -> {
@@ -343,7 +346,10 @@ public final class ClientLocator {
             }
         }
         String status = "Locator: " + name + " | " + valid.size() + " markers";
-        if (mode == Mode.STORAGE) status += " | observed cache: " + ClientStorage.size() + " | not live";
+        if (mode == Mode.STORAGE) {
+            status += " | observed cache: " + ClientStorage.size() + " | not live";
+            if (ClientStorage.drawerLimited()) status += " | drawer scan limited";
+        }
         if (cursor != null) status += " | scanning " + cursor.percent() + "%";
         if (found > LocatorSearch.MAX_MARKERS) status += " (nearest " + LocatorSearch.MAX_MARKERS + ")";
         if (incomplete) status += " | loaded chunks only";
@@ -357,7 +363,8 @@ public final class ClientLocator {
                 nearest.entity().getItem().getHoverName().getString() + " x" + nearest.entity().getItem().getCount() + " | ";
             if (nearest.storage() != null) {
                 var e = ClientStorage.get(nearest.storage());
-                if (e != null) item = "Last seen x" + e.count(storageItem) + " (" +
+                if (e != null) item = (nearest.storage().layout().equals("functional:compacting")
+                    ? "Last seen available as x" : "Last seen x") + e.count(storageItem) + " (" +
                     Math.max(0,(System.currentTimeMillis()-e.observed())/1000) + "s ago) | ";
             }
             String bearing = LocatorSearch.compass(p.x-player.x, p.z-player.z);

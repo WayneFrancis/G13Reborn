@@ -122,6 +122,26 @@ public final class LocatorSearchSmoke {
         var upgraded = new StorageIndex.Location(left,null,"sophisticatedstorage:diamond_chest","sophisticated:chest:north");
         storage.observe(upgraded,Map.of("minecraft:stone",2L*Integer.MAX_VALUE),500);
         check(storage.get(upgraded).count("minecraft:stone")==4294967294L, "Large upgraded-stack totals remain long");
+        check(StorageIndex.validDrawerSlots(0,1) && StorageIndex.validDrawerSlots(0,5) &&
+            StorageIndex.validDrawerSlots(2,3) && StorageIndex.validDrawerSlots(3,4) &&
+            !StorageIndex.validDrawerSlots(3,2) && !StorageIndex.validDrawerSlots(0,6),
+            "Bounded drawer and compacting layouts, including void sink");
+        var drawerCounts = new java.util.HashMap<String,Long>();
+        StorageIndex.addDrawerCount(drawerCounts,"minecraft:iron_ingot",4096,false);
+        StorageIndex.addDrawerCount(drawerCounts,"minecraft:iron_ingot",8192,false);
+        StorageIndex.addDrawerCount(drawerCounts,"minecraft:diamond",0,false);
+        check(drawerCounts.get("minecraft:iron_ingot")==12288L && !drawerCounts.containsKey("minecraft:diamond"),
+            "Independent compartments sum; locked empty template ignored");
+        drawerCounts.clear();
+        StorageIndex.addDrawerCount(drawerCounts,"minecraft:iron_ingot",81,true);
+        StorageIndex.addDrawerCount(drawerCounts,"minecraft:iron_block",9,true);
+        StorageIndex.addDrawerCount(drawerCounts,"minecraft:iron_ingot",81,true);
+        check(drawerCounts.get("minecraft:iron_ingot")==81L && drawerCounts.get("minecraft:iron_block")==9L,
+            "Compacting forms independent queries; duplicate equivalent form not added");
+        var chunks = StorageIndex.drawerChunks(-2,3,64);
+        check(chunks.size()==81 && chunks.getFirst().equals(new StorageIndex.ChunkCell(-2,3)) &&
+            new java.util.HashSet<>(chunks).size()==81 &&
+            chunks.contains(new StorageIndex.ChunkCell(-6,7)), "Bounded nearest-first loaded chunk candidates");
         System.out.println("Locator search smoke tests passed.");
     }
 }

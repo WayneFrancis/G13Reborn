@@ -37,6 +37,28 @@ final class StorageIndex {
         return count > 0 && count <= 1024 && inventorySlots == count + 36 &&
             total >= inventorySlots && total <= 4096 && (received == -1 || received == total);
     }
+    static boolean validDrawerSlots(int forms, int slots) {
+        return forms == 0 ? slots >= 1 && slots <= 5 :
+            (forms == 2 || forms == 3) && (slots == forms || slots == forms+1);
+    }
+    static void addDrawerCount(Map<String,Long> counts, String item, long amount, boolean compacting) {
+        if (amount <= 0) return;
+        // Ordinary compartments are independent. Compacting slots are
+        // alternative representations of one pool, never additive.
+        counts.merge(item, amount, compacting ? Math::max : Long::sum);
+    }
+
+    record ChunkCell(int x, int z) {}
+    static List<ChunkCell> drawerChunks(int centerX, int centerZ, int radius) {
+        int reach = (radius+15)/16;
+        List<ChunkCell> chunks = new ArrayList<>();
+        for (int dx=-reach;dx<=reach;dx++)
+            for (int dz=-reach;dz<=reach;dz++)
+                chunks.add(new ChunkCell(centerX+dx,centerZ+dz));
+        chunks.sort(Comparator.comparingInt(c -> (c.x()-centerX)*(c.x()-centerX)+(c.z()-centerZ)*(c.z()-centerZ)));
+        return List.copyOf(chunks);
+    }
+
     private final LinkedHashMap<Location, Entry> entries = new LinkedHashMap<>();
 
     void observe(Location location, Map<String,Long> counts, long now) {

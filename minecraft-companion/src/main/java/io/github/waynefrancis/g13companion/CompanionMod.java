@@ -46,7 +46,10 @@ public final class CompanionMod {
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::movementInput);
     }
 
-    private void shutdown(GameShuttingDownEvent event) { inventoryTrial.cancel("Game shutdown."); stop(); }
+    private void shutdown(GameShuttingDownEvent event) {
+        io.github.waynefrancis.g13companion.locator.ClientStorage.shutdown();
+        inventoryTrial.cancel("Game shutdown."); stop();
+    }
 
     private void clientPreTick(ClientTickEvent.Pre event) {
         Minecraft client = Minecraft.getInstance();

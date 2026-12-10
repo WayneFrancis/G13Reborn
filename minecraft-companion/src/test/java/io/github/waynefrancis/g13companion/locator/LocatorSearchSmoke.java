@@ -142,6 +142,55 @@ public final class LocatorSearchSmoke {
         check(chunks.size()==81 && chunks.getFirst().equals(new StorageIndex.ChunkCell(-2,3)) &&
             new java.util.HashSet<>(chunks).size()==81 &&
             chunks.contains(new StorageIndex.ChunkCell(-6,7)), "Bounded nearest-first loaded chunk candidates");
+        try {
+            var folder = java.nio.file.Files.createTempDirectory("g13-storage-test");
+            try {
+                UUID account=UUID.randomUUID();
+                String scope=StoragePersistence.scope("remote","test.invalid:25565",account,"minecraft:overworld");
+                String other=StoragePersistence.scope("remote","other.invalid:25565",account,"minecraft:overworld");
+                String nether=StoragePersistence.scope("remote","test.invalid:25565",account,"minecraft:the_nether");
+                String local=StoragePersistence.scope("local","test.invalid:25565",account,"minecraft:overworld");
+                check(scope.equals(StoragePersistence.scope("remote","test.invalid:25565",account,"minecraft:overworld")) &&
+                    new HashSet<>(List.of(scope,other,nether,local,
+                        StoragePersistence.scope("remote","test.invalid:25565",UUID.randomUUID(),"minecraft:overworld"))).size()==5,
+                    "Stable scope; separate server, dimension, local save and player");
+                check(StoragePersistence.load(folder,scope).isEmpty(),"Missing scope empty");
+                var saved=new StorageIndex();
+                saved.observe(doubleChest,Map.of("minecraft:diamond",23L),123456);
+                var big=new StorageIndex.Location(new LocatorSearch.Cell(10,64,3),null,
+                    "sophisticatedstorage:diamond_chest","sophisticated:chest:north");
+                saved.observe(big,Map.of("minecraft:stone",4294967294L),123457);
+                StoragePersistence.save(folder,scope,saved.entries());
+                check(StoragePersistence.load(folder,scope).equals(saved.entries()),"Persistent counts, topology and timestamp round trip");
+                check(StoragePersistence.load(folder,other).isEmpty() && StoragePersistence.load(folder,nether).isEmpty(),
+                    "Different scopes never reuse entries");
+                saved.observe(doubleChest,Map.of(),123458);
+                StoragePersistence.save(folder,scope,saved.entries());
+                check(StoragePersistence.load(folder,scope).equals(saved.entries()),"Empty observation replaces old quantities");
+                StoragePersistence.save(folder,other,List.of(new StorageIndex.Entry(doubleChest,Map.of("minecraft:coal",1L),123459)));
+                var original=java.nio.file.Files.readAllBytes(StoragePersistence.file(folder,scope));
+                boolean rejected=false;
+                try {
+                    StoragePersistence.save(folder,scope,List.of(new StorageIndex.Entry(
+                        new StorageIndex.Location(left,null,"functionalstorage:oak_1","functional:drawer"),
+                        Map.of("minecraft:stone",1L),123459)));
+                } catch (java.io.IOException e) { rejected=true; }
+                check(rejected && Arrays.equals(original,java.nio.file.Files.readAllBytes(StoragePersistence.file(folder,scope))),
+                    "Reject transient drawer persistence without damaging old cache");
+                java.nio.file.Files.write(StoragePersistence.file(folder,scope),new byte[]{1,2,3});
+                rejected=false;
+                try { StoragePersistence.load(folder,scope); } catch (java.io.IOException e) { rejected=true; }
+                check(rejected,"Corrupt cache rejected");
+                StoragePersistence.clear(folder,scope);
+                check(StoragePersistence.load(folder,scope).isEmpty() && StoragePersistence.load(folder,other).size()==1,
+                    "Clear only selected scope");
+            } finally {
+                try (var files=java.nio.file.Files.list(folder)) {
+                    for (var file:files.toList()) java.nio.file.Files.deleteIfExists(file);
+                }
+                java.nio.file.Files.deleteIfExists(folder);
+            }
+        } catch (java.io.IOException e) { throw new AssertionError(e); }
         System.out.println("Locator search smoke tests passed.");
     }
 }

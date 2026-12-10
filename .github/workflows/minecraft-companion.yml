@@ -35,7 +35,7 @@ jobs:
       - name: Locator search smoke tests (no Minecraft)
         run: |
           mkdir -p /tmp/g13-locator-test
-          javac -d /tmp/g13-locator-test src/main/java/io/github/waynefrancis/g13companion/locator/StorageIndex.java src/main/java/io/github/waynefrancis/g13companion/locator/LocatorProjection.java src/main/java/io/github/waynefrancis/g13companion/locator/LocatorSettings.java src/main/java/io/github/waynefrancis/g13companion/locator/LocatorSearch.java src/test/java/io/github/waynefrancis/g13companion/locator/LocatorSearchSmoke.java
+          javac -d /tmp/g13-locator-test src/main/java/io/github/waynefrancis/g13companion/locator/StoragePersistence.java src/main/java/io/github/waynefrancis/g13companion/locator/StorageIndex.java src/main/java/io/github/waynefrancis/g13companion/locator/LocatorProjection.java src/main/java/io/github/waynefrancis/g13companion/locator/LocatorSettings.java src/main/java/io/github/waynefrancis/g13companion/locator/LocatorSearch.java src/test/java/io/github/waynefrancis/g13companion/locator/LocatorSearchSmoke.java
           java -cp /tmp/g13-locator-test io.github.waynefrancis.g13companion.locator.LocatorSearchSmoke
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -45,5 +45,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: g13reborn-minecraft-companion-1.21.1
-          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.29.0.jar
+          path: minecraft-companion/build/libs/g13reborn-minecraft-companion-0.30.0.jar
           if-no-files-found: error

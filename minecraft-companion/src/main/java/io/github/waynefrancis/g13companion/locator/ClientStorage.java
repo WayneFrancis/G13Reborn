@@ -15,6 +15,11 @@ import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLPaths;
+import net.minecraft.world.level.storage.LevelResource;
+import com.mojang.logging.LogUtils;
+import java.io.IOException;
+import java.nio.file.Path;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
 
@@ -33,6 +38,12 @@ public final class ClientStorage {
     private static final long OPEN_WINDOW = 3_000_000_000L;
     private static ClientLevel level;
     private static ClientPacketListener connection;
+    private static UUID playerId;
+    private static final Path CACHE_FOLDER = FMLPaths.CONFIGDIR.get().resolve("g13companion-storage");
+    private static String scope;
+    private static boolean dirty, readFailed, saveFailed;
+    private static long nextSave;
+    private static final long SAVE_INTERVAL = 5_000_000_000L;
     private record Pending(StorageIndex.Location location, long started) {}
     private record Open(StorageIndex.Location location, AbstractContainerMenu menu) {}
     private static Pending pending;
@@ -42,11 +53,67 @@ public final class ClientStorage {
 
     private static boolean context(Minecraft mc) {
         if (!mc.isSameThread()) return false;
-        if (mc.level != level || mc.getConnection() != connection || mc.player == null) {
+        boolean ready = mc.level != null && mc.getConnection() != null && mc.player != null;
+        ClientLevel nextLevel = ready ? mc.level : null;
+        ClientPacketListener nextConnection = ready ? mc.getConnection() : null;
+        UUID nextPlayer = ready ? mc.player.getUUID() : null;
+        if (nextLevel != level || nextConnection != connection || !Objects.equals(nextPlayer,playerId)) {
+            flush();
             INDEX.clear(); endDrawerScan(); pending = null; open = null;
-            level = mc.level; connection = mc.getConnection();
+            level = nextLevel; connection = nextConnection; playerId = nextPlayer;
+            scope = null; dirty = false; readFailed = false; saveFailed = false; nextSave = 0;
+            if (ready) {
+                scope = identify(mc);
+                if (scope != null) {
+                    try {
+                        for (var e:StoragePersistence.load(CACHE_FOLDER,scope))
+                            INDEX.observe(e.location(),e.counts(),e.observed());
+                    } catch (IOException | RuntimeException e) {
+                        INDEX.clear(); readFailed=true;
+                        LogUtils.getLogger().warn("G13Reborn storage cache could not be loaded; original retained",e);
+                    }
+                }
+            }
         }
-        return level != null && connection != null && mc.player != null;
+        return ready;
+    }
+
+    private static String identify(Minecraft mc) {
+        String dimension=level.dimension().location().toString();
+        try {
+            var local=mc.getSingleplayerServer();
+            if (local!=null) return StoragePersistence.scope("local",
+                local.getWorldPath(LevelResource.ROOT).toRealPath().toString(),playerId,dimension);
+            var remote=mc.getCurrentServer();
+            // LAN discovery and Realms endpoints may not be stable world identities.
+            if (remote==null || remote.isLan() || remote.isRealm()) return null;
+            return StoragePersistence.scope("remote",remote.ip.trim().toLowerCase(Locale.ROOT),playerId,dimension);
+        } catch (IOException | RuntimeException e) {
+            LogUtils.getLogger().warn("G13Reborn storage: no stable world scope; using session memory",e);
+            return null;
+        }
+    }
+
+    private static void flush() {
+        if (!dirty || scope==null || readFailed) return;
+        nextSave=System.nanoTime()+SAVE_INTERVAL;
+        try {
+            StoragePersistence.save(CACHE_FOLDER,scope,INDEX.entries());
+            dirty=false; saveFailed=false;
+        } catch (IOException | RuntimeException e) {
+            if (!saveFailed) LogUtils.getLogger().warn("G13Reborn storage cache save failed",e);
+            saveFailed=true;
+        }
+    }
+
+    public static void shutdown() {
+        if (Minecraft.getInstance().isSameThread()) flush();
+    }
+
+    static String persistenceStatus() {
+        if (readFailed) return "cache file unreadable (memory only)";
+        if (saveFailed) return "cache save failed";
+        return scope==null ? "session cache" : "saved history";
     }
 
     static BlockPos pos(LocatorSearch.Cell cell) { return new BlockPos(cell.x(), cell.y(), cell.z()); }
@@ -158,6 +225,7 @@ public final class ClientStorage {
                 (long)stack.getCount(), Long::sum);
         }
         INDEX.observe(active.location(),counts,System.currentTimeMillis());
+        dirty=true;
     }
 
     public static void closing(AbstractContainerMenu menu) {
@@ -165,6 +233,7 @@ public final class ClientStorage {
         if (!context(mc) || open == null || open.menu() != menu) return;
         if (mc.player.containerMenu == menu) snapshot(mc,open);
         open = null;
+        flush();
     }
 
     static void tick(Minecraft mc) {
@@ -172,8 +241,10 @@ public final class ClientStorage {
         if (pending != null && System.nanoTime()-pending.started() >= OPEN_WINDOW) pending = null;
         if (open != null) {
             if (currentMenu(mc,open.menu())) snapshot(mc,open);
-            else open = null;
+            else { open = null; flush(); }
         }
+        if (dirty && scope!=null && !readFailed &&
+            (nextSave==0 || System.nanoTime()-nextSave>=0)) flush();
     }
 
     static void endDrawerScan() {
@@ -224,8 +295,9 @@ public final class ClientStorage {
         // highlight them until their block layout is visible and valid again.
         for (var e : INDEX.entries()) {
             var l=e.location();
-            if (loaded(pos(l.first())) && (l.second()==null || loaded(pos(l.second()))) && !valid(l))
-                INDEX.remove(l);
+            if (loaded(pos(l.first())) && (l.second()==null || loaded(pos(l.second()))) && !valid(l)) {
+                INDEX.remove(l); dirty=true;
+            }
         }
         List<StorageIndex.Entry> combined = new ArrayList<>(INDEX.entries());
         for (var e : DRAWERS.entries()) {
@@ -238,5 +310,21 @@ public final class ClientStorage {
         return loc.layout().startsWith("functional:") ? DRAWERS.get(loc) : INDEX.get(loc);
     }
     static int size() { return INDEX.size()+DRAWERS.size(); }
-    static void clear() { INDEX.clear(); endDrawerScan(); pending = null; open = null; }
+    static boolean clear(Minecraft mc) {
+        if (!context(mc)) return false;
+        INDEX.clear(); endDrawerScan(); pending = null; open = null; dirty=false;
+        if (scope!=null) {
+            try {
+                StoragePersistence.clear(CACHE_FOLDER,scope);
+                readFailed=false; saveFailed=false; nextSave=0;
+            } catch (IOException | RuntimeException e) {
+                LogUtils.getLogger().warn("G13Reborn storage cache could not be cleared from disk",e);
+                saveFailed=true;
+                // Retry writing the empty state if the file was writable.
+                dirty=true;
+                return false;
+            }
+        }
+        return true;
+    }
 }

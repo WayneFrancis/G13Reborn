@@ -141,9 +141,10 @@ public final class ClientLocator {
         if (requested == Mode.CLEAR) { clear(); message(mc, "Locator cleared."); return; }
         if (!ready(mc)) return;
         if (requested == Mode.CLEAR_STORAGE) {
-            ClientStorage.clear();
+            boolean saved = ClientStorage.clear(mc);
             if (mode == Mode.STORAGE) clear();
-            message(mc,"Locator: observed storage history cleared.");
+            message(mc,saved ? "Locator: storage history cleared for this world/dimension." :
+                "Locator: memory cleared; saved cache could not be cleared. See log.");
             return;
         }
         if (requested == Mode.STORAGE && stack.isEmpty()) {
@@ -347,7 +348,8 @@ public final class ClientLocator {
         }
         String status = "Locator: " + name + " | " + valid.size() + " markers";
         if (mode == Mode.STORAGE) {
-            status += " | observed cache: " + ClientStorage.size() + " | not live";
+            status += " | observed cache: " + ClientStorage.size() + " | " +
+                ClientStorage.persistenceStatus() + " | not live";
             if (ClientStorage.drawerLimited()) status += " | drawer scan limited";
         }
         if (cursor != null) status += " | scanning " + cursor.percent() + "%";

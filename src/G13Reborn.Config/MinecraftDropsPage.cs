@@ -20,7 +20,7 @@ internal sealed class MinecraftDropsPage : UserControl
     private string _connectionStatus = "Telemetry off.";
     internal bool Receive => _receive.Checked;
     internal string Stream => _history.Stream;
-    internal long Cursor => _history.Cursor;
+    internal long TelemetryCursor => _history.Cursor;
 
     internal MinecraftDropsPage()
     {

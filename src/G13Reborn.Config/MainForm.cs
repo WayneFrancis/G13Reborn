@@ -905,7 +905,7 @@ public sealed class MainForm : Form
         _dropsBusy = true;
         try
         {
-            var batch = await MinecraftCompanionClient.ReadDropsAsync(port, token, _dropsPage.Stream, _dropsPage.Cursor);
+            var batch = await MinecraftCompanionClient.ReadDropsAsync(port, token, _dropsPage.Stream, _dropsPage.TelemetryCursor);
             if (!IsDisposed && _dropsPage.Receive && port == _minecraftSession.Port && token == _minecraftSession.Token)
                 _dropsPage.Accept(batch);
         }
